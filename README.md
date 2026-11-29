@@ -60,6 +60,24 @@ The MATLAB script `analysis/buck_cascade_design.m` repeats the analysis with gai
 
 More plots: [Bode of the plants](images/bode-plants.jpg) and [response to a reference ramp](images/time-response-ramp.jpg).
 
+## Switched simulation
+
+The design above uses the averaged model. [`analysis/switching_simulation.py`](analysis/switching_simulation.py) switches the transistor at the real frequency, with a freewheeling diode, to check the ripple limits and the cascaded PI with the PWM in the loop (ideal switch and diode, no capacitor ESR).
+
+| Operating point | Inductor current ripple | Output voltage ripple |
+|---|---|---|
+| 12 W (820 µH, 20 kHz) | 5.3% | 0.17% |
+| 60 W (682 µH, 20 kHz) | 5.0% | 0.15% |
+| 120 W (220 µH, 50 kHz) | 5.0% | 0.21% |
+
+The voltage ripple stays well under the 1% limit at the three points. The current ripple meets the 5% limit at 60 and 120 W and is slightly above it at 12 W, because 820 µH is a little below the 857 µH that the ripple equation asks for at that point.
+
+![Inductor current and output voltage in steady state](images/switching-ripple.png)
+
+With the analytic gains of the worked example, the switched model gives the same reference step as the averaged one: 0.05% overshoot and 1.5 ms settling time. A load step from 1 Ω to 0.8 Ω makes the output dip 0.9 V and recover within 2% in 1.65 ms. The inductor ripple reaches the duty cycle through the proportional gain of the current loop (about ±0.07); sampling the current in sync with the PWM, as a digital controller would, removes it.
+
+![Closed-loop switched simulation](images/switching-closed-loop.png)
+
 ## Measurement board
 
 Board that measures the DC voltage and current at the converter load and sends both signals, isolated and scaled to 0 to 3 V, to the microcontroller. Designed in EasyEDA (revision 3.0).
@@ -70,6 +88,19 @@ Board that measures the DC voltage and current at the converter load and sends b
 - **Output protection:** BAT54S diodes clamp both outputs to the 0 to 3.3 V range.
 - **Board:** 140 x 100 mm, two layers, with 19 test pads on the signals and supplies and eight indicator LEDs.
 
+
+Transfer functions, from the component values (`python analysis/measurement_board.py`):
+
+| | Voltage channel | Current channel |
+|---|---|---|
+| Nominal output | 0.07465 V/V + 3.5 mV (40 V gives 2.99 V) | 0.075 V/A (40 A gives 3.00 V) |
+| Scale after calibration | 3 V for 40 V | 3 V for 40 A |
+| Input load | 2.613 MΩ, 0.61 mW at 40 V | 0.12 W in the burden resistor at 40 A |
+| Output filter | 100 Ω and 39 nF, cutoff 40.8 kHz | same |
+| Resolution with a 12-bit, 3.3 V ADC | 10.7 mV | 10.7 mA |
+
+Both channels use the same scale, so the firmware rebuilds voltage, current and power with one constant: X = 40/3 · Vout and P = 1600/9 · Vout,V · Vout,I. The voltage channel needs a gain and zero calibration (its nominal gain is 0.47% low), and every 1 mV of output offset is 13.3 mV or 13.3 mA at the input.
+
 The signal conditioning chain follows the GBOX voltage and current measurement boards of the GESEP group (Allan Fagner Cupertino, Dayane do Carmo Mendonça and William Caires Silva Amorim, 2021), adapted to the ranges and sensors of this project.
 
 ![Schematic of the measurement board](images/measurement-board-schematic.png)
@@ -78,12 +109,23 @@ The signal conditioning chain follows the GBOX voltage and current measurement b
 |---|---|
 | ![PCB top](images/measurement-board-pcb-top.png) | ![PCB bottom](images/measurement-board-pcb-bottom.png) |
 
+## Next stage: 240 W bench prototype (sizing)
+
+Sizing and a preliminary bill of materials for a mains-fed bench prototype (May 2026, not built):
+
+- 1 Ω load at 240 W: 15.5 V and 15.5 A at the output.
+- 127/220 V input with a series/parallel selector, 500 VA transformer with a 24 V secondary, 50 A bridge rectifier and a 60 mF DC bus (26 to 36 V, about 32 V nominal; 28 mF needed for 2.5 V of ripple at 120 Hz).
+- Synchronous buck at 100 kHz with IRFB3077 MOSFETs (75 V): duty cycle from 0.43 to 0.60, 27 to 33 µH inductor for 20% current ripple (28.5 µH calculated), saturation current of at least 22 to 25 A, 2 x 680 µF low-ESR output capacitors.
+- Input protection with a slow-blow fuse, MOV and NTC inrush limiter; the control loop is the next step.
+
 ## Repository structure
 
 ```
 analysis/buck_cascade_design.m   cascaded PI design and simulation (MATLAB)
 analysis/buck_plants.m           duty-to-current and duty-to-voltage plants (MATLAB, with L = 330 µH)
 analysis/verify_cascade.py       check of the analytic gains (Python)
+analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
+analysis/measurement_board.py    transfer functions and resolution of the board (Python)
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
 images/                          plots and board images
 ```
@@ -93,7 +135,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy`, then `python analysis/verify_cascade.py`.
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py` and `python analysis/measurement_board.py`.
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits
