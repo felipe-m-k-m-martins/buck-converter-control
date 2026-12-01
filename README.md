@@ -118,6 +118,10 @@ Sizing and a preliminary bill of materials for a mains-fed bench prototype (May 
 - Synchronous buck at 100 kHz with IRFB3077 MOSFETs (75 V): duty cycle from 0.43 to 0.60, 27 to 33 µH inductor for 20% current ripple (28.5 µH calculated), saturation current of at least 22 to 25 A, 2 x 680 µF low-ESR output capacitors.
 - Input protection with a slow-blow fuse, MOV and NTC inrush limiter; the control loop is the next step.
 
+## Automated tests (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. These are software tests of the simulation scripts only; the converter and the measurement board were not tested on a bench. [`tests/test_analysis.py`](tests/test_analysis.py) runs `verify_cascade.py`, `measurement_board.py` and `switching_simulation.py` and checks that they still give the numbers quoted in this README (phase margins, step response, ripple at the three operating points, load step, board gains and filter cutoff). The GitHub Actions workflow in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs them on every push. The tests write their figures to a temporary folder, so `images/` is left unchanged.
+
 ## Repository structure
 
 ```
@@ -126,6 +130,7 @@ analysis/buck_plants.m           duty-to-current and duty-to-voltage plants (MAT
 analysis/verify_cascade.py       check of the analytic gains (Python)
 analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
 analysis/measurement_board.py    transfer functions and resolution of the board (Python)
+tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
 images/                          plots and board images
 ```
@@ -135,7 +140,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py` and `python analysis/measurement_board.py`.
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py` and `python analysis/measurement_board.py`. To run the tests: `pip install pytest`, then `pytest tests`.
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

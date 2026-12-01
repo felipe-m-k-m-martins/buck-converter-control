@@ -1,0 +1,119 @@
+"""Tests of the Python analysis scripts.
+
+Each test runs a script or its functions and checks the numbers quoted in the
+README. Figures are written to a temporary folder, not to images/.
+"""
+import contextlib
+import io
+import re
+import runpy
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ANALYSIS = Path(__file__).resolve().parents[1] / "analysis"
+sys.path.insert(0, str(ANALYSIS))
+
+import measurement_board as mb  # noqa: E402
+import switching_simulation as sw  # noqa: E402
+
+
+def run_script(name):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        runpy.run_path(str(ANALYSIS / name), run_name="__main__")
+    return out.getvalue()
+
+
+def numbers(text):
+    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", text)]
+
+
+# verify_cascade.py
+
+@pytest.fixture(scope="module")
+def cascade_output():
+    pytest.importorskip("control")
+    return run_script("verify_cascade.py")
+
+
+def test_inner_loop_margin(cascade_output):
+    line = next(l for l in cascade_output.splitlines() if l.startswith("Inner loop"))
+    pm, fc = numbers(line)
+    assert pm == pytest.approx(51.8, abs=0.1)
+    assert fc == pytest.approx(2500, rel=0.03)
+
+
+def test_outer_loop_margin(cascade_output):
+    line = next(l for l in cascade_output.splitlines() if l.startswith("Outer loop"))
+    pm, fc = numbers(line)
+    assert pm == pytest.approx(90.0, abs=0.1)
+    assert fc == pytest.approx(400, rel=0.01)
+
+
+def test_cascade_step(cascade_output):
+    line = next(l for l in cascade_output.splitlines() if "step" in l)
+    _, _, overshoot, _, settling = numbers(line)
+    assert overshoot == pytest.approx(0.04, abs=0.01)
+    assert settling == pytest.approx(1.5, abs=0.05)
+
+
+# measurement_board.py
+
+def test_voltage_channel():
+    assert mb.gain_v == pytest.approx(0.07465, rel=1e-4)
+    assert mb.offset_v * 1e3 == pytest.approx(3.5, abs=0.05)
+    assert mb.gain_v * 40 + mb.offset_v == pytest.approx(2.99, abs=0.005)
+    assert (mb.R1 + mb.R2 + mb.R3) / 1e6 == pytest.approx(2.613, abs=1e-3)
+    assert (mb.gain_v / 0.075 - 1) * 100 == pytest.approx(-0.47, abs=0.01)
+
+
+def test_current_channel_and_filter():
+    assert mb.gain_i * 40 == pytest.approx(3.0)
+    assert 0.04 ** 2 * mb.R_BURDEN == pytest.approx(0.12)
+    assert mb.fc / 1e3 == pytest.approx(40.8, abs=0.05)
+    assert mb.lsb / 0.075 * 1e3 == pytest.approx(10.7, abs=0.05)
+
+
+def test_measurement_board_prints():
+    text = run_script("measurement_board.py")
+    assert "40.8 kHz" in text
+    assert "-0.47%" in text
+
+
+# switching_simulation.py
+
+@pytest.fixture
+def tmp_images(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "IMAGES", tmp_path)
+    return tmp_path
+
+
+def test_open_loop_ripple(tmp_images):
+    rows = sw.open_loop_ripple()
+    expected = {12: (5.3, 0.17), 60: (5.0, 0.15), 120: (5.0, 0.21)}
+    for P, v, i, di, dv in rows:
+        assert di == pytest.approx(expected[P][0], abs=0.05)
+        assert dv == pytest.approx(expected[P][1], abs=0.005)
+        assert dv < 1.0
+        assert v * i == pytest.approx(P, rel=0.02)
+    assert (tmp_images / "switching-ripple.png").exists()
+
+
+def test_closed_loop(tmp_images):
+    overshoot, settle, dip, rec = sw.closed_loop()
+    assert overshoot == pytest.approx(0.05, abs=0.01)
+    assert settle == pytest.approx(1.5, abs=0.05)
+    assert dip == pytest.approx(0.9, abs=0.05)
+    assert rec == pytest.approx(1.65, abs=0.05)
+    assert (tmp_images / "switching-closed-loop.png").exists()
+
+
+def test_simulate_fixed_duty_average():
+    # Continuous conduction: the average output approaches D * Vin.
+    t, iL, vo, _ = sw.simulate(220e-6, 470e-6, 20e3, 0.03, duty=0.5, r_load=lambda _t: 1.0)
+    last = t >= t[-1] - 5 / 20e3
+    assert vo[last].mean() == pytest.approx(0.5 * sw.VIN, rel=0.01)
+    assert np.all(iL >= 0)
