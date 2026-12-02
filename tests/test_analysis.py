@@ -117,3 +117,19 @@ def test_simulate_fixed_duty_average():
     last = t >= t[-1] - 5 / 20e3
     assert vo[last].mean() == pytest.approx(0.5 * sw.VIN, rel=0.01)
     assert np.all(iL >= 0)
+
+
+# esr_ripple.py
+
+def test_esr_ripple():
+    import esr_ripple as er
+
+    rows = er.ripple_table()
+    for P, *_ in er.POINTS:
+        dv = [r["dv_pct"] for r in rows if r["P"] == P]
+        assert all(b > a for a, b in zip(dv, dv[1:]))
+        assert dv[0] < 0.2
+        di0 = [r["di_pct"] for r in rows if r["P"] == P and r["esr"] == 0.0][0]
+        assert 4.9 < di0 < 5.4
+    limits = [er.esr_at_limit(*p) for p in er.POINTS]
+    assert limits == pytest.approx([0.236, 0.251, 0.252], abs=0.002)

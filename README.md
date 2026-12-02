@@ -122,6 +122,25 @@ Sizing and a preliminary bill of materials for a mains-fed bench prototype (May 
 
 Added in December 2026, after the research period, as a follow-up. These are software tests of the simulation scripts only; the converter and the measurement board were not tested on a bench. [`tests/test_analysis.py`](tests/test_analysis.py) runs `verify_cascade.py`, `measurement_board.py` and `switching_simulation.py` and checks that they still give the numbers quoted in this README (phase margins, step response, ripple at the three operating points, load step, board gains and filter cutoff). The GitHub Actions workflow in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs them on every push. The tests write their figures to a temporary folder, so `images/` is left unchanged.
 
+## Output ripple with capacitor ESR (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The switched simulation above uses an ideal output capacitor. [`analysis/esr_ripple.py`](analysis/esr_ripple.py) adds an equivalent series resistance (ESR) in series with the capacitor and finds the periodic steady state of the switched converter exactly, with matrix exponentials of the on and off states, at the three operating points of the design table (open loop, nominal duty cycle, 24 V input). The ESR values are a sweep, not the data of a specific capacitor.
+
+| Capacitor ESR | 12 W (220 µF, 20 kHz) | 60 W (220 µF, 20 kHz) | 120 W (71 µF, 50 kHz) |
+|---|---|---|---|
+| 0 | 0.15% | 0.14% | 0.17% |
+| 10 mΩ | 0.16% | 0.14% | 0.18% |
+| 25 mΩ | 0.20% | 0.17% | 0.19% |
+| 50 mΩ | 0.28% | 0.25% | 0.25% |
+| 100 mΩ | 0.48% | 0.45% | 0.46% |
+| 200 mΩ | 0.87% | 0.83% | 0.83% |
+| 300 mΩ | 1.21% | 1.15% | 1.15% |
+| ESR that reaches the 1% limit | 236 mΩ | 251 mΩ | 252 mΩ |
+
+Output voltage ripple, peak to peak, in % of the output voltage. Above a few tens of milliohms the ESR term dominates: the ripple becomes the inductor current ripple times the ESR, and the capacitance matters less. All three points keep the 1% limit up to about 240 mΩ of ESR, so the limit sets a maximum ESR for the capacitor choice more than a minimum capacitance. With zero ESR the exact steady state gives 0.15, 0.14 and 0.17%. The fixed-step simulation above gives slightly higher values (0.17, 0.15 and 0.21%) because of its integration step; with 2000 steps per period instead of 400 it also gives 0.17% at 120 W. The inductor current always stays above zero, so the converter is in continuous conduction at every point of the table. A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks these values.
+
+![Output voltage ripple against capacitor ESR](images/esr-ripple.png)
+
 ## Repository structure
 
 ```
@@ -130,6 +149,7 @@ analysis/buck_plants.m           duty-to-current and duty-to-voltage plants (MAT
 analysis/verify_cascade.py       check of the analytic gains (Python)
 analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
 analysis/measurement_board.py    transfer functions and resolution of the board (Python)
+analysis/esr_ripple.py           output ripple against capacitor ESR, exact steady state (Python)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
 images/                          plots and board images
@@ -140,7 +160,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py` and `python analysis/measurement_board.py`. To run the tests: `pip install pytest`, then `pytest tests`.
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py` and `python analysis/esr_ripple.py` (also needs scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests`.
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits
