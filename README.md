@@ -141,6 +141,30 @@ Output voltage ripple, peak to peak, in % of the output voltage. Above a few ten
 
 ![Output voltage ripple against capacitor ESR](images/esr-ripple.png)
 
+## Digital PI with one period of delay (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The controllers above run in continuous time. A microcontroller would sample the current and the voltage once per switching period and apply the new duty cycle one period later. [`analysis/digital_pi.py`](analysis/digital_pi.py) models that controller on the switched converter of the worked example (L = 220 µH, C = 470 µF, R = 1 Ω, 20 kHz): both PIs discretized with the Tustin rule at T = 50 µs, center-aligned PWM with iL and vo sampled at the start of each period (the middle of the off time, where the inductor current crosses its average), the duty cycle applied in the next period, and the same saturation and anti-windup as the continuous controller. The phase margins come from the averaged model discretized with zero-order hold plus one period of delay.
+
+| Case | Current loop phase margin | Voltage loop phase margin | 0 to 12 V step | Load step 1 to 0.8 Ω | Duty cycle ripple (peak to peak) |
+|---|---|---|---|---|---|
+| Continuous PI, analytic gains | 51.8° at 2.5 kHz | 90° at 400 Hz | 0.05% overshoot, 1.5 ms | 0.90 V dip, 1.65 ms | 0.16 |
+| Digital PI, analytic gains | -15.5° at 2.6 kHz | 88° at 400 Hz | unstable: limit cycle at about 2.5 kHz, duty cycle at a limit 44% of the time | | |
+| Continuous PI, digital gains | 76.3° at 1.0 kHz | 90° at 200 Hz | 3.4% overshoot, 5.1 ms | 1.16 V dip, 3.15 ms | 0.08 |
+| Digital PI, digital gains | 48.6° at 1.0 kHz | 78° at 160 Hz | 2.9% overshoot, 4.8 ms | 1.14 V dip, 3.2 ms | 0 within each period |
+
+Settling and recovery times are to within 2% of 12 V, from the average over each switching period. The duty cycle ripple is the largest peak to peak change of the duty command inside one switching period, in steady state before the load step.
+
+What the simulation shows:
+
+- **The analytic gains do not survive the delay.** The sample and hold and the one period of delay add a lag of about 1.5 periods, 67° at 2.5 kHz, which is more than the 51.8° of margin of the continuous current loop. The digital loop is unstable and ends in a limit cycle against the duty cycle limits. The lower left plot of the figure shows the current loop phase margin against the design crossover: with the PI zero at the crossover, as in the analytic design, the digital loop stays below 45° over the whole sweep (43° at 250 Hz) and becomes unstable above about 1.5 kHz.
+- **Digital gains.** The same rule, with the current loop crossover lowered to 1 kHz (fsw / 20) and the PI zero moved to a quarter of the crossover, gives Kp_i = 0.0576, Ki_i = 90.5, Kp_v = 0.591 and Ki_v = 1257, with 48.6° and 78° of phase margin. The response is slower than with the analytic gains (4.8 ms instead of 1.5 ms) because the loops are slower, and the continuous PI with these gains behaves almost the same, so the slowdown comes from the lower crossover, not from the sampling.
+- **The ripple leaves the duty cycle.** In the continuous controller the inductor current ripple goes straight into the duty command through Kp_i (0.16 peak to peak with the analytic gains, 0.08 with the digital gains). The sampled controller reads the current at the same point of every period, so in steady state it sees a constant value and the duty cycle is constant within each period. The remaining change from one period to the next, 0.003, is below the duty cycle resolution of the simulation (0.005 with 400 time steps per period and two PWM edges) and goes down to 0.0007 with 1600 steps, so it comes from that quantization.
+- **Voltage offset.** The output voltage is sampled at its peak of the switching ripple, so its average settles about 9 mV below the 12 V reference, half of the ripple.
+
+![Digital cascaded PI compared with the continuous one](images/digital-pi.png)
+
+A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the margins, the instability with the analytic gains and the step and duty cycle values of the table.
+
 ## Repository structure
 
 ```
@@ -150,6 +174,7 @@ analysis/verify_cascade.py       check of the analytic gains (Python)
 analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
 analysis/measurement_board.py    transfer functions and resolution of the board (Python)
 analysis/esr_ripple.py           output ripple against capacitor ESR, exact steady state (Python)
+analysis/digital_pi.py           Tustin PI sampled at the switching frequency with one period of delay (Python)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
 images/                          plots and board images
@@ -160,7 +185,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py` and `python analysis/esr_ripple.py` (also needs scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests`.
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py` and `python analysis/digital_pi.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests`.
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

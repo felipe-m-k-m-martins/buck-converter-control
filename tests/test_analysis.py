@@ -133,3 +133,41 @@ def test_esr_ripple():
         assert 4.9 < di0 < 5.4
     limits = [er.esr_at_limit(*p) for p in er.POINTS]
     assert limits == pytest.approx([0.236, 0.251, 0.252], abs=0.002)
+
+
+# digital_pi.py
+
+def test_digital_pi(tmp_path, monkeypatch):
+    pytest.importorskip("control")
+    import digital_pi as dp
+
+    monkeypatch.setattr(dp, "IMAGES", tmp_path)
+    cases = {c["name"]: c for c in dp.main()}
+    assert (tmp_path / "digital-pi.png").exists()
+
+    # The continuous analysis reproduces verify_cascade.py.
+    pm_i, _, pm_v, _ = cases["continuous PI, analytic gains"]["margins"]
+    assert pm_i == pytest.approx(51.8, abs=0.2)
+    assert pm_v == pytest.approx(90.0, abs=0.1)
+    # With one period of delay the analytic current loop is unstable.
+    assert cases["digital PI, analytic gains"]["margins"][0] < 0
+    assert cases["digital PI, analytic gains"]["metrics"]["saturated"] > 0.2
+    # The digital gains are stable with margin.
+    pm_i, fc_i, pm_v, _ = cases["digital PI, digital gains"]["margins"]
+    assert pm_i == pytest.approx(48.6, abs=0.5)
+    assert fc_i == pytest.approx(1033, rel=0.02)
+    assert pm_v == pytest.approx(78.4, abs=0.5)
+
+    m_dig = cases["digital PI, digital gains"]["metrics"]
+    m_cont = cases["continuous PI, analytic gains"]["metrics"]
+    # The continuous PI with the analytic gains matches switching_simulation.py.
+    assert m_cont["overshoot"] == pytest.approx(0.05, abs=0.01)
+    assert m_cont["settle"] == pytest.approx(1.5, abs=0.05)
+    # The sampled controller holds the duty cycle constant within each period
+    # and the ripple no longer reaches it.
+    assert m_dig["duty_in_period"] == 0.0
+    assert m_dig["duty_spread"] < 0.005
+    assert m_cont["duty_in_period"] > 0.1
+    assert m_dig["overshoot"] == pytest.approx(2.87, abs=0.1)
+    assert m_dig["settle"] == pytest.approx(4.8, abs=0.1)
+    assert abs(m_dig["vo_offset"]) < 0.02
