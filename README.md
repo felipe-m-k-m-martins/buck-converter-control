@@ -165,6 +165,26 @@ What the simulation shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the margins, the instability with the analytic gains and the step and duty cycle values of the table.
 
+## C implementation of the cascaded PI (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation and PC tests only: this code was not run on a microcontroller or on the converter. [`firmware/pi_cascade.c`](firmware/pi_cascade.c) and [`firmware/pi_cascade.h`](firmware/pi_cascade.h) implement in C the digital controller of the previous section: voltage PI that gives the current reference, current PI that gives the duty cycle, both with Tustin integrators at one switching period, duty cycle limited to 0 to 0.95, and anti-windup by conditional integration (when the duty cycle is at a limit, neither integrator moves in that step). The interrupt routine of the PWM would call `pi_cascade_step()` once per period with the samples of vo and iL and load the result for the next period. The code uses `float` by default, as on a microcontroller with a single precision FPU, and builds with `-DPI_REAL=double` for the comparison with Python. It has no hardware access, so the ADC scaling and the PWM register writes are left to the target project.
+
+[`tests/test_pi_cascade.c`](tests/test_pi_cascade.c) is compiled with gcc on the PC. Without arguments it runs unit checks: the first two steps against values written by hand from the Tustin formula, the upper and lower duty limits, integrators held while saturated, no windup when the error comes back, and reset. [`tests/test_firmware.py`](tests/test_firmware.py) runs the switched simulation of `digital_pi.py` (0 to 12 V step and load step, 519 switching periods), writes the samples the Python controller received in each period and the duty cycle it computed, and replays them through the C controller:
+
+| Gains | Periods at a duty limit | Largest difference, double | Largest difference, float |
+|---|---|---|---|
+| Digital gains (stable) | 0 of 519 | 0 | 1.0e-6 |
+| Analytic gains (unstable limit cycle) | 220 of 519 | 0 | 1.8e-5 |
+
+In double precision the C and Python controllers give the same duty cycle in every period. The unstable case is included because it spends 42% of the periods at a limit, which exercises the anti-windup path. In single precision the difference stays below 2e-5, far below the duty cycle resolution of a typical PWM timer (about 1e-3 for a 1000 count period). The GitHub Actions workflow runs these tests with gcc on every push.
+
+```
+pytest tests/test_firmware.py      # builds with gcc in float and double, unit checks and replay
+
+gcc -std=c99 -Wall -Wextra -O2 -Ifirmware firmware/pi_cascade.c tests/test_pi_cascade.c -lm -o test_pi_cascade
+./test_pi_cascade                  # unit checks only
+```
+
 ## Repository structure
 
 ```
@@ -175,7 +195,10 @@ analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
 analysis/measurement_board.py    transfer functions and resolution of the board (Python)
 analysis/esr_ripple.py           output ripple against capacitor ESR, exact steady state (Python)
 analysis/digital_pi.py           Tustin PI sampled at the switching frequency with one period of delay (Python)
+firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
+tests/test_pi_cascade.c          unit checks of the C controller and replay of a Python trace
+tests/test_firmware.py           builds the C controller with gcc and compares it with the Python simulation
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
 images/                          plots and board images
 ```
@@ -185,7 +208,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py` and `python analysis/digital_pi.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests`.
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py` and `python analysis/digital_pi.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

@@ -15,4 +15,6 @@ jobs:
       - name: Install Python packages
         run: pip install control numpy matplotlib pytest
       - name: Run tests
+        env:
+          REQUIRE_GCC: "1"
         run: pytest -v tests
