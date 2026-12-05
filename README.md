@@ -185,6 +185,35 @@ gcc -std=c99 -Wall -Wextra -O2 -Ifirmware firmware/pi_cascade.c tests/test_pi_ca
 ./test_pi_cascade                  # unit checks only
 ```
 
+## Soft start and current limit (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. [`analysis/soft_start.py`](analysis/soft_start.py) adds two protections to the digital cascaded PI of the previous sections (Tustin, sampled at 20 kHz, one period of delay, digital gains) on the switched converter of the worked example (L = 220 µH, C = 470 µF, R = 1 Ω, 24 V input):
+
+- **Soft start:** the voltage reference rises from 0 to 12 V along a linear ramp instead of a step.
+- **Current limit:** the current reference that the voltage PI gives to the current loop is clamped to 18 A, 1.5 times the 12 A of the nominal point. While it is clamped, the voltage loop integrator is held, the same conditional integration that the controller already uses at the duty cycle limits.
+
+Test sequence: start at 1 ms, load 1 to 0.8 Ω at 20 ms (the load step of the previous sections), overload to 0.25 Ω from 30 to 35 ms, then back to 1 Ω.
+
+| Case | Start up: peak iL | Start up: overshoot, settling (2%) | Overload: peak iL | Overload: average iL, vo | After the overload: overshoot |
+|---|---|---|---|---|---|
+| Step, no current limit | 13.1 A | 2.9%, 4.9 ms | 41.2 A | 38.0 A, 9.5 V (still rising) | 91.6% |
+| Step, limit 18 A | 13.1 A | 2.9%, 4.9 ms | 23.2 A | 18.0 A, 4.5 V | 11.7% |
+| 5 ms ramp, no current limit | 12.9 A | 1.4%, 6.2 ms | 41.2 A | 38.0 A, 9.5 V (still rising) | 91.6% |
+| 5 ms ramp, limit 18 A | 12.9 A | 1.4%, 6.2 ms | 23.2 A | 18.0 A, 4.5 V | 11.7% |
+
+Peak iL includes the switching ripple. The overload averages are over the last 2 ms of the overload; settling is measured from the start of the reference, and the overshoot after the overload from the period averages of vo once the load is back at 1 Ω.
+
+What the simulation shows:
+
+- **Start up.** With the digital gains the loops are slow enough that a 12 V step into 1 Ω already starts gently: the inductor current peaks at 13.1 A, 1.1 A above its final value, and never reaches the limit. A ramp mainly lowers the voltage overshoot, from 2.9% with a step to 1.4% with 5 ms and 0.5% with 12 ms, at the cost of a longer start (12.8 ms with the 12 ms ramp). The peak current only goes from 13.1 to 12.8 A.
+- **Overload without a limit.** On 0.25 Ω the voltage PI keeps asking for more current, and the inductor current climbs to 41 A in 5 ms while the output is still below 12 V. Its integrator then holds a current reference that is far too high for the 1 Ω load, and the output goes up to about 23 V (91.6% overshoot), close to the 0.95 x 24 V that the duty cycle limit allows.
+- **Overload with the limit.** The average current settles at 18 A and the output at 18 A x 0.25 Ω = 4.5 V. The current goes up to 23.2 A in the first periods, because the current loop needs about 1.7 ms to bring the average current within 0.5 A of the clamped reference, so the power stage should be rated for that peak, not only for the limit. With the voltage integrator held during the overload, the overshoot when the load comes back falls from 91.6% to 11.7%.
+- The limit acts on the current reference, not cycle by cycle on the switch current, so it protects against overloads that last longer than the current loop response, not against a short circuit within one switching period.
+
+![Soft start and current limit with the digital cascaded PI](images/soft-start.png)
+
+A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table and the effect of the ramp length.
+
 ## Repository structure
 
 ```
@@ -195,6 +224,7 @@ analysis/switching_simulation.py PWM simulation: ripple and closed loop (Python)
 analysis/measurement_board.py    transfer functions and resolution of the board (Python)
 analysis/esr_ripple.py           output ripple against capacitor ESR, exact steady state (Python)
 analysis/digital_pi.py           Tustin PI sampled at the switching frequency with one period of delay (Python)
+analysis/soft_start.py           reference ramp and current limit with the digital PI (Python)
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 tests/test_pi_cascade.c          unit checks of the C controller and replay of a Python trace
@@ -208,7 +238,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py` and `python analysis/digital_pi.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py` and `python analysis/soft_start.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

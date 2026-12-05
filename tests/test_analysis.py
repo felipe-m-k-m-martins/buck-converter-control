@@ -171,3 +171,39 @@ def test_digital_pi(tmp_path, monkeypatch):
     assert m_dig["overshoot"] == pytest.approx(2.87, abs=0.1)
     assert m_dig["settle"] == pytest.approx(4.8, abs=0.1)
     assert abs(m_dig["vo_offset"]) < 0.02
+
+
+# soft_start.py
+
+def test_soft_start_and_current_limit(tmp_path, monkeypatch):
+    pytest.importorskip("control")
+    import soft_start as ss
+
+    monkeypatch.setattr(ss, "IMAGES", tmp_path)
+    cases, sweep = ss.main()
+    assert (tmp_path / "soft-start.png").exists()
+    m = {c["name"]: c["metrics"] for c in cases}
+    step, step_lim = m["step, no current limit"], m["step, limit 18 A"]
+    ramp, ramp_lim = m["5 ms ramp, no current limit"], m["5 ms ramp, limit 18 A"]
+
+    # Start up with a step matches the digital PI case of digital_pi.py.
+    assert step["overshoot"] == pytest.approx(2.87, abs=0.1)
+    assert step["settle"] == pytest.approx(4.85, abs=0.1)
+    # The ramp halves the overshoot and lowers the peak current a little.
+    assert ramp["overshoot"] == pytest.approx(1.44, abs=0.1)
+    assert ramp["iL_peak_start"] < step["iL_peak_start"] < 13.5
+    # At start up the current stays under the limit, so the limit changes nothing there.
+    assert step_lim["limited_start_ms"] == 0.0
+    assert step_lim["iL_peak_start"] == pytest.approx(step["iL_peak_start"])
+    # Overload: without the limit the current climbs above 40 A and the output
+    # overshoots by about 90% when the load comes back.
+    assert step["iL_peak_over"] > 40
+    assert step["overshoot_after"] > 80
+    # With the limit the average current holds at 18 A and vo at 18 A x 0.25 ohm.
+    for lim in (step_lim, ramp_lim):
+        assert lim["iL_avg_over"] == pytest.approx(18.0, abs=0.1)
+        assert lim["vo_avg_over"] == pytest.approx(4.5, abs=0.05)
+        assert lim["iL_peak_over"] == pytest.approx(23.2, abs=0.3)
+        assert lim["overshoot_after"] == pytest.approx(11.7, abs=0.5)
+    # Longer ramps give less overshoot.
+    assert np.all(np.diff(sweep[:, 2]) < 0)
