@@ -214,6 +214,42 @@ What the simulation shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table and the effect of the ramp length.
 
+## Gains for each operating point (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The worked example of the control design uses L = 220 µH and C = 470 µF, which is not one of the three operating points. [`analysis/gains_per_point.py`](analysis/gains_per_point.py) applies the same rule to the 12, 60 and 120 W points, with the inductor, capacitor and switching frequency of the design table, a 24 V input and the load R = Vo²/P (0.998, 1.001 and 1.001 Ω):
+
+- current loop: crossover fc_i = fsw / 10, Kp_i = 2π fc_i L / Vin, PI zero at fc_i (Ki_i = 2π fc_i Kp_i);
+- voltage loop: crossover fc_v = fc_i / 5, Kp_v = 2π fc_v C, PI zero on the RC pole (Ki_v = Kp_v / (R C)).
+
+The script also gives the gains of the rule used for the digital controller in the section on the digital PI (fc_i = fsw / 20, PI zero at fc_i / 4, same voltage loop rule). For the worked example it gives Kp_i = 0.1152, Ki_i = 1448, Kp_v = 1.181 and Ki_v = 2513, the gains of the README table before rounding. Each set is checked with the phase margins of the continuous loops, as in `verify_cascade.py`, with the phase margins of the sampled loops with one period of delay, as in `digital_pi.py`, and with a 0 to Vo reference step on the averaged model with the continuous PIs (linear, without PWM or duty cycle limits).
+
+**README rule (fc_i = fsw / 10, PI zero at fc_i):**
+
+| Operating point | fc_i, fc_v | Kp_i | Ki_i | Kp_v | Ki_v | Phase margins, continuous | Current loop margin, sampled with one period of delay | 0 to Vo step: settling (2%), duty cycle range |
+|---|---|---|---|---|---|---|---|---|
+| 12 W (820 µH, 220 µF, 20 kHz) | 2 kHz, 400 Hz | 0.4294 | 5395 | 0.5529 | 2519 | 51.8°, 90° | -15.5° (unstable) | 1.56 ms, -0.04 to 0.87 |
+| 60 W (682 µH, 220 µF, 20 kHz) | 2 kHz, 400 Hz | 0.3571 | 4487 | 0.5529 | 2511 | 51.8°, 90° | -15.5° (unstable) | 1.55 ms, -0.05 to 1.62 |
+| 120 W (220 µH, 71 µF, 50 kHz) | 5 kHz, 1 kHz | 0.2880 | 9047 | 0.4461 | 6277 | 51.8°, 90° | -15.5° (unstable) | 0.62 ms, 0.12 to 1.53 |
+
+**Digital rule (fc_i = fsw / 20, PI zero at fc_i / 4):**
+
+| Operating point | fc_i, fc_v | Kp_i | Ki_i | Kp_v | Ki_v | Phase margins, continuous | Phase margins, sampled with one period of delay | 0 to Vo step: overshoot, settling (2%), duty cycle range |
+|---|---|---|---|---|---|---|---|---|
+| 12 W | 1 kHz, 200 Hz | 0.2147 | 337.2 | 0.2765 | 1260 | 76.3°, 90° | 48.6°, 81.6° | 0%, 2.73 ms, 0.13 to 0.21 |
+| 60 W | 1 kHz, 200 Hz | 0.1785 | 280.5 | 0.2765 | 1255 | 76.3°, 90° | 48.6°, 81.0° | 0.06%, 2.63 ms, 0.27 to 0.38 |
+| 120 W | 2.5 kHz, 500 Hz | 0.1440 | 565.4 | 0.2231 | 3138 | 76.3°, 90° | 48.6°, 79.7° | 0.25%, 1.00 ms, 0.35 to 0.46 |
+
+What the calculation shows:
+
+- **Same margins at every point.** The rule places the crossovers relative to L, C and fsw, so the current loop always has 51.8° (README rule) or 76.3° (digital rule) and the voltage loop 90°, whatever the operating point. Only the gains change: Kp_i follows L, Kp_v follows C, and the 120 W point is 2.5 times faster because it switches at 50 kHz.
+- **The sampled loop sets the same limit at all points.** The sample and hold and the one period of delay cost the same phase at fsw / 10 for 20 and 50 kHz, so the README rule gives -15.5° on the sampled current loop at all three points, as in the worked example; the voltage loop margin is then not defined. With the digital rule the current loop keeps 48.6° at every point and the voltage loop 80 to 82°.
+- **The README rule asks for more duty cycle than the converter has.** On a 0 to Vo step the proportional gains of the README rule ask for a duty cycle of 1.62 at 60 W and 1.53 at 120 W, so the 0.95 limit and the anti-windup would act during the start and the linear settling times of 1.6 and 0.6 ms would not be reached; at 12 and 60 W the duty cycle also goes briefly below 0. With the digital rule the duty cycle stays between 0.13 and 0.46 at all points, inside the limits, so the linear step is representative.
+- These are steps on the averaged model, without PWM, current limit or battery variation. The switched simulation of these gains with the battery voltage and load changes is a later step.
+
+![Reference step at the three operating points with the README rule](images/gains-per-point.png)
+
+The gains of both rules and the margins are also written to [`analysis/results/gains_per_point.csv`](analysis/results/gains_per_point.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the gains, the margins, the worked example and the duty cycle values of the tables.
+
 ## Repository structure
 
 ```
@@ -225,6 +261,8 @@ analysis/measurement_board.py    transfer functions and resolution of the board 
 analysis/esr_ripple.py           output ripple against capacitor ESR, exact steady state (Python)
 analysis/digital_pi.py           Tustin PI sampled at the switching frequency with one period of delay (Python)
 analysis/soft_start.py           reference ramp and current limit with the digital PI (Python)
+analysis/gains_per_point.py      PI gains of both rules at the three operating points (Python)
+analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 tests/test_pi_cascade.c          unit checks of the C controller and replay of a Python trace
@@ -238,7 +276,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py` and `python analysis/soft_start.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py` and `python analysis/gains_per_point.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

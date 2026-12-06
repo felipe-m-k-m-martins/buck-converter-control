@@ -207,3 +207,50 @@ def test_soft_start_and_current_limit(tmp_path, monkeypatch):
         assert lim["overshoot_after"] == pytest.approx(11.7, abs=0.5)
     # Longer ramps give less overshoot.
     assert np.all(np.diff(sweep[:, 2]) < 0)
+
+
+# gains_per_point.py
+
+def test_gains_per_point(tmp_path):
+    pytest.importorskip("control")
+    import gains_per_point as gp
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows, example = gp.main(images=tmp_path)
+    assert (tmp_path / "gains-per-point.png").exists()
+    # the rule reproduces the worked example of the README
+    assert example["Kp_i"] == pytest.approx(0.115, abs=0.001)
+    assert example["Ki_i"] == pytest.approx(1445, rel=0.005)
+    assert example["Kp_v"] == pytest.approx(1.18, abs=0.005)
+    assert example["Ki_v"] == pytest.approx(2510, rel=0.005)
+    assert example["overshoot"] == pytest.approx(0.04, abs=0.01)
+    assert example["settling"] * 1e3 == pytest.approx(1.5, abs=0.05)
+
+    by = {(r["rule"], r["name"]): r for r in rows}
+    expected = {
+        ("analytic", "12 W"): (0.4294, 5395, 0.5529, 2519),
+        ("analytic", "60 W"): (0.3571, 4487, 0.5529, 2511),
+        ("analytic", "120 W"): (0.2880, 9047, 0.4461, 6277),
+        ("digital", "12 W"): (0.2147, 337.2, 0.2765, 1260),
+        ("digital", "60 W"): (0.1785, 280.5, 0.2765, 1255),
+        ("digital", "120 W"): (0.1440, 565.4, 0.2231, 3138),
+    }
+    for key, (kp_i, ki_i, kp_v, ki_v) in expected.items():
+        r = by[key]
+        assert r["Kp_i"] == pytest.approx(kp_i, rel=1e-3)
+        assert r["Ki_i"] == pytest.approx(ki_i, rel=1e-3)
+        assert r["Kp_v"] == pytest.approx(kp_v, rel=1e-3)
+        assert r["Ki_v"] == pytest.approx(ki_v, rel=1e-3)
+        assert r["pm_v"] == pytest.approx(90.0, abs=0.1)
+        if key[0] == "analytic":
+            assert r["pm_i"] == pytest.approx(51.8, abs=0.1)
+            assert r["dpm_i"] == pytest.approx(-15.5, abs=0.2)
+            assert np.isnan(r["dpm_v"])
+        else:
+            assert r["pm_i"] == pytest.approx(76.3, abs=0.1)
+            assert r["dpm_i"] == pytest.approx(48.6, abs=0.2)
+            assert 79 < r["dpm_v"] < 82
+            assert r["d_peak"] < 0.95 and r["d_min"] > 0.0
+    # with the README rule a 0 to Vo step asks for more than the duty limit at 60 and 120 W
+    assert by[("analytic", "60 W")]["d_peak"] == pytest.approx(1.62, abs=0.01)
+    assert by[("analytic", "120 W")]["d_peak"] == pytest.approx(1.53, abs=0.01)
