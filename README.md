@@ -250,6 +250,33 @@ What the calculation shows:
 
 The gains of both rules and the margins are also written to [`analysis/results/gains_per_point.csv`](analysis/results/gains_per_point.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the gains, the margins, the worked example and the duty cycle values of the tables.
 
+## Battery sag and load steps at the three operating points (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. [`analysis/battery_sag.py`](analysis/battery_sag.py) runs the digital cascaded PI (Tustin, sampled once per switching period, duty cycle applied in the next period, duty cycle limited to 0 to 0.95 with conditional integration) on the switched converter of each operating point of the design table, with the gains of the digital rule of the previous section, designed for 24 V. Each run starts in steady state at 24 V:
+
+- at 5 ms the battery voltage drops from 24 V to 21 V in one step, the worst case of a sag (a real battery bank sags more slowly);
+- at 15 ms the load steps from R to 0.8 R (25% more power), still at 21 V;
+- at 25 ms the load goes back to R.
+
+The two load steps are also run with the input held at 24 V, for comparison. Deviations are the largest difference between the output voltage, averaged over each switching period, and the reference; the settling time is how long that average stays outside the 2% band.
+
+| Operating point | Current loop margin, sampled, 24 V / 21 V | 24 to 21 V step: largest deviation, time outside 2% | Duty cycle at 24 V and 21 V | R to 0.8 R at 21 V | 0.8 R back to R at 21 V |
+|---|---|---|---|---|---|
+| 12 W (3.46 V) | 48.6° at 1.03 kHz / 50.2° at 0.91 kHz | -54 mV (-1.6%), 0 ms | 0.145, 0.165 | -0.50 V (-14.4%), 2.6 ms | +0.56 V (+16.3%), 2.4 ms |
+| 60 W (7.75 V) | 48.6° at 1.03 kHz / 50.2° at 0.91 kHz | -150 mV (-1.9%), 0 ms | 0.322, 0.370 | -1.10 V (-14.2%), 2.7 ms | +1.24 V (+16.1%), 2.4 ms |
+| 120 W (10.96 V) | 48.6° at 2.58 kHz / 50.2° at 2.28 kHz | -275 mV (-2.5%), 0.2 ms | 0.456, 0.521 | -1.60 V (-14.6%), 1.0 ms | +1.82 V (+16.6%), 0.9 ms |
+
+What the simulation shows:
+
+- **The battery sag is absorbed by the current loop.** A 3 V step on the input changes the slope of the inductor current, and the current loop corrects it within a few periods: the output dips by 1.6 to 2.5% and its average settles within 10 mV of the reference a few milliseconds later. The duty cycle moves from Vo / 24 V to Vo / 21 V (0.165, 0.370 and 0.521) and stays far from the 0.95 limit, so the converter keeps its full range down to 21 V.
+- **The loops stay stable with less input voltage.** The current loop gain is proportional to the battery voltage, so at 21 V its crossover falls by about 12% and the sampled phase margin rises from 48.6° to 50.2° at all three points; the voltage loop margin goes from 80 to 82° down to 78 to 80°. The gains designed for 24 V can stay as they are between 21 and 24 V.
+- **The load steps are the larger disturbance.** With the current loop closed the converter behaves like a current source, so a 25% load step first moves the output by close to 20%; the voltage loop at fsw / 100 brings it back. The dip is about 14% and the overshoot when the load goes back about 16% at every point, and the 120 W point recovers about 2.5 times faster (1.0 ms instead of 2.6 ms) because its loops follow its 50 kHz switching frequency. At 21 V the load steps give almost the same result as at 24 V (within 0.2% of Vo). If a smaller dip is needed, the voltage loop crossover or the output capacitance would have to go up; this simulation keeps the values of the design table.
+- No current limit and no soft start are used here, and the battery is an ideal source that steps between two voltages, without internal resistance.
+
+![Output voltage, inductor current and duty cycle at the three operating points with the battery sag and the load steps](images/battery-sag.png)
+
+The deviations and settling times of every event are written to [`analysis/results/battery_sag.csv`](analysis/results/battery_sag.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table.
+
 ## Repository structure
 
 ```
@@ -262,6 +289,7 @@ analysis/esr_ripple.py           output ripple against capacitor ESR, exact stea
 analysis/digital_pi.py           Tustin PI sampled at the switching frequency with one period of delay (Python)
 analysis/soft_start.py           reference ramp and current limit with the digital PI (Python)
 analysis/gains_per_point.py      PI gains of both rules at the three operating points (Python)
+analysis/battery_sag.py          battery 24 to 21 V and load steps at the three operating points (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
@@ -276,7 +304,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py` and `python analysis/gains_per_point.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py` and `python analysis/battery_sag.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

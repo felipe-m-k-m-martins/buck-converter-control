@@ -254,3 +254,39 @@ def test_gains_per_point(tmp_path):
     # with the README rule a 0 to Vo step asks for more than the duty limit at 60 and 120 W
     assert by[("analytic", "60 W")]["d_peak"] == pytest.approx(1.62, abs=0.01)
     assert by[("analytic", "120 W")]["d_peak"] == pytest.approx(1.53, abs=0.01)
+
+
+# battery_sag.py
+
+def test_battery_sag(tmp_path):
+    pytest.importorskip("control")
+    import battery_sag as bs
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows = bs.main(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "battery-sag.png").exists()
+    assert (tmp_path / "battery_sag.csv").exists()
+    by = {r["name"]: r for r in rows}
+    expected_sag = {"12 W": (-1.56, 0.0), "60 W": (-1.94, 0.0), "120 W": (-2.51, 0.20)}
+    for name, (dev_pct, settle) in expected_sag.items():
+        r = by[name]
+        dev, st = r["sag"]["sag"]
+        assert dev / r["Vo"] * 100 == pytest.approx(dev_pct, abs=0.05)
+        assert st == pytest.approx(settle, abs=0.06)
+        # the current loop gain is proportional to Vin: lower crossover and a little more margin at 21 V
+        assert r["margins_24"][0] == pytest.approx(48.6, abs=0.2)
+        assert r["margins_21"][0] == pytest.approx(50.2, abs=0.2)
+        assert r["margins_21"][1] < r["margins_24"][1]
+        # the duty cycle moves to Vo / 21 V and the output returns to the reference
+        assert r["sag"]["duty_after"] == pytest.approx(r["Vo"] / 21.0, abs=0.005)
+        assert abs(r["sag"]["vo_error_after"]) < 0.01
+        for key in ("sag", "flat"):
+            assert not r[key]["at_limit"]
+            # a 25% load step gives a dip of about 14% and an overshoot of about 16% at every point
+            assert -14.8 < r[key]["up"][0] / r["Vo"] * 100 < -13.8
+            assert 15.7 < r[key]["down"][0] / r["Vo"] * 100 < 16.8
+    # the 120 W point recovers faster because it switches at 50 kHz
+    assert by["120 W"]["sag"]["up"][1] < 1.2 < by["12 W"]["sag"]["up"][1] < 2.8
+    # the load steps at 21 V behave almost like at 24 V
+    for r in rows:
+        assert r["sag"]["up"][0] == pytest.approx(r["flat"]["up"][0], rel=0.03)
