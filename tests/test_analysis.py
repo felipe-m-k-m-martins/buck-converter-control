@@ -290,3 +290,37 @@ def test_battery_sag(tmp_path):
     # the load steps at 21 V behave almost like at 24 V
     for r in rows:
         assert r["sag"]["up"][0] == pytest.approx(r["flat"]["up"][0], rel=0.03)
+
+
+# losses.py
+
+def test_losses(tmp_path):
+    import losses as ls
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        base, sync, sw = ls.main(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "losses.png").exists()
+    assert (tmp_path / "losses.csv").exists()
+    expected = {"12 W": (1.774, 87.1, 0.733, 94.2), "60 W": (5.028, 92.3, 3.429, 94.6),
+                "120 W": (8.583, 93.3, 7.031, 94.5)}
+    for rb, rs in zip(base, sync):
+        total, eff, total_sync, eff_sync = expected[rb["name"]]
+        assert rb["total"] == pytest.approx(total, abs=0.005)
+        assert rb["eff"] * 100 == pytest.approx(eff, abs=0.05)
+        assert rs["total"] == pytest.approx(total_sync, abs=0.005)
+        assert rs["eff"] * 100 == pytest.approx(eff_sync, abs=0.05)
+        # the conduction drops ask for a little more duty cycle than Vo / Vin
+        assert rb["duty"] > rb["Vo"] / ls.VIN
+        assert sum(rb["parts"].values()) == pytest.approx(rb["total"])
+    # the diode is the largest loss at 12 and 60 W, the inductor copper at 120 W
+    by = {r["name"]: r["parts"] for r in base}
+    assert max(by["12 W"], key=by["12 W"].get) == "diode or low side"
+    assert max(by["60 W"], key=by["60 W"].get) == "diode or low side"
+    assert max(by["120 W"], key=by["120 W"].get) == "inductor copper"
+    # the RMS formulas match the exact switched steady state
+    for c in ls.rms_check():
+        assert c["switch_formula"] == pytest.approx(c["switch_sim"], rel=1e-3)
+        assert c["diode_formula"] == pytest.approx(c["diode_sim"], rel=1e-3)
+    # efficiency falls with the diode threshold, most at 12 W
+    drop = [sw["vf"][0.30][k] - sw["vf"][0.70][k] for k in range(3)]
+    assert drop[0] > drop[1] > drop[2] > 0

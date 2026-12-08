@@ -277,6 +277,44 @@ What the simulation shows:
 
 The deviations and settling times of every event are written to [`analysis/results/battery_sag.csv`](analysis/results/battery_sag.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table.
 
+## Loss and efficiency estimate (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. This is an estimate only: simulation only, not tested on hardware, nothing here was measured. The design table fixes the inductor, the capacitor and the switching frequency of each point, but not the semiconductors, so [`analysis/losses.py`](analysis/losses.py) uses **example device parameters** chosen for this estimate, of the order of a 60 V class MOSFET, a Schottky diode and a power inductor. They are not the data of a specific part:
+
+| Example parameter | Value |
+|---|---|
+| MOSFET on resistance (hot), rise and fall times, output capacitance, gate charge at 12 V | 25 mΩ, 25 ns and 25 ns, 250 pF, 35 nC |
+| Schottky diode: threshold voltage, slope resistance, junction capacitance | 0.40 V, 15 mΩ, 400 pF |
+| Inductor winding resistance (DCR), output capacitor ESR | 30 mΩ, 50 mΩ |
+| Synchronous version: dead time at each edge, body diode voltage | 100 ns, 0.8 V |
+
+The losses are those of the converter of the switched simulation (high side switch and freewheeling diode) in continuous conduction, with the triangular inductor current of each point (Io = Vo / R and the ripple of the design table): switch conduction Rds_on D (Io² + ΔI²/12), switch transitions Vin/2 (I_valley t_r + I_peak t_f) fsw, charge of the switch and diode capacitances (Coss + Cj) Vin²/2 fsw, gate drive Qg Vgs fsw, diode conduction (1 - D)(Vf0 Io + Rd I_rms²), inductor copper DCR I_rms² and capacitor ESR ΔI²/12. Core loss is left out (the flux swing at 5% current ripple is small), and so is the reverse recovery (Schottky diode). The same estimate is also given for a synchronous version, with a second identical MOSFET in place of the diode. The duty cycle includes the conduction drops of the averaged model, Vo = D (Vin - Rds_on Io) - (1 - D)(Vf0 + Rd Io) - DCR Io. As a check, the RMS currents of the switch and the diode from the formulas agree with the exact periodic steady state of the switched converter of `esr_ripple.py` at the three points.
+
+| Operating point | Duty cycle with the drops (ideal) | Switch | Diode | Inductor copper | Other | Total loss | Efficiency | Synchronous version: loss, efficiency |
+|---|---|---|---|---|---|---|---|---|
+| 12 W (3.47 A) | 0.165 (0.144) | 0.09 W | 1.31 W | 0.36 W | 0.01 W | 1.77 W | 87.1% | 0.73 W, 94.2% |
+| 60 W (7.74 A) | 0.349 (0.323) | 0.62 W | 2.60 W | 1.80 W | 0.01 W | 5.03 W | 92.3% | 3.43 W, 94.6% |
+| 120 W (10.95 A) | 0.488 (0.456) | 1.79 W | 3.16 W | 3.60 W | 0.03 W | 8.58 W | 93.3% | 7.03 W, 94.5% |
+
+"Switch" is conduction plus transitions, "Other" is the node capacitance, gate drive and capacitor ESR. Efficiency for a sweep of one example value at a time (12, 60 and 120 W):
+
+| Value changed | Efficiency |
+|---|---|
+| Rds_on 10 / 25 / 50 mΩ | 87.3, 92.7, 94.0% / 87.1, 92.3, 93.3% / 86.8, 91.5, 92.3% |
+| Diode threshold 0.30 / 0.40 / 0.55 / 0.70 V | 89.0, 93.0, 93.7% / 87.1, 92.3, 93.3% / 84.5, 91.2, 92.7% / 82.1, 90.2, 92.1% |
+| DCR 10 / 30 / 60 mΩ | 88.6, 94.0, 95.1% / 87.1, 92.3, 93.3% / 84.9, 89.8, 90.8% |
+
+What the estimate shows:
+
+- **The diode sets the efficiency at low power.** At 12 W the output is only 3.46 V and the diode carries the current for 84% of the period, so a 0.4 V drop is a large fraction of the output: the diode is 1.31 W of the 1.77 W lost, and the efficiency goes from 89% to 82% when the threshold goes from 0.3 to 0.7 V. A synchronous rectifier with the same example MOSFET would cut the loss at 12 W by more than half (94.2% instead of 87.1%).
+- **The inductor winding matters most at 120 W.** At 11 A the 30 mΩ example DCR is 3.6 W, the largest single loss, so the inductor choice for the 120 W point counts as much as the semiconductors. Switching losses stay small at these currents and voltages (under 0.35 W even at 50 kHz).
+- **The duty cycle has to cover the drops.** With the drops the duty cycle is 0.02 to 0.03 above Vo / Vin, still far from the 0.95 limit; the integrator of the current loop supplies this offset, so the regulated output voltage, and the heating power in the tape, do not change. The battery supplies the losses on top, about 0.07 to 0.36 A more at 24 V.
+- With these example values the estimate is between 87% and 93% with the diode and 94.2% to 94.6% with synchronous rectification. The sweeps show that the numbers move by a few percent with the parts, so this is an order of magnitude for the design, not a prediction of a built converter.
+
+![Loss of each part at the three operating points with a diode and with synchronous rectification, and efficiency against the diode threshold voltage](images/losses.png)
+
+The loss of every part and the efficiency of both versions are written to [`analysis/results/losses.csv`](analysis/results/losses.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the tables and the RMS check.
+
 ## Repository structure
 
 ```
@@ -290,6 +328,7 @@ analysis/digital_pi.py           Tustin PI sampled at the switching frequency wi
 analysis/soft_start.py           reference ramp and current limit with the digital PI (Python)
 analysis/gains_per_point.py      PI gains of both rules at the three operating points (Python)
 analysis/battery_sag.py          battery 24 to 21 V and load steps at the three operating points (Python)
+analysis/losses.py               loss and efficiency estimate with example device parameters (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
@@ -304,7 +343,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py` and `python analysis/battery_sag.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py` and `python analysis/losses.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits
