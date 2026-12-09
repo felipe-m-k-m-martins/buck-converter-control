@@ -5,8 +5,10 @@ README. Figures are written to a temporary folder, not to images/.
 """
 import contextlib
 import io
+import os
 import re
 import runpy
+import shutil
 import sys
 from pathlib import Path
 
@@ -324,3 +326,30 @@ def test_losses(tmp_path):
     # efficiency falls with the diode threshold, most at 12 W
     drop = [sw["vf"][0.30][k] - sw["vf"][0.70][k] for k in range(3)]
     assert drop[0] > drop[1] > drop[2] > 0
+
+
+# hardware/measurement-board/sim/voltage_channel.cir (needs ngspice)
+
+@pytest.mark.skipif(shutil.which("ngspice") is None and os.environ.get("REQUIRE_NGSPICE") != "1",
+                    reason="ngspice not installed")
+def test_voltage_channel_ngspice(tmp_path):
+    sim_dir = Path(__file__).resolve().parents[1] / "hardware" / "measurement-board" / "sim"
+    sys.path.insert(0, str(sim_dir))
+    import run_voltage_channel as vc
+
+    res, dc, tran, ac = vc.simulate()
+    vc.make_figure(tmp_path / "voltage-channel-sim.png", dc, tran, ac, res)
+    assert (tmp_path / "voltage-channel-sim.png").exists()
+    # DC: same transfer function as measurement_board.py
+    assert res["gain"] == pytest.approx(mb.gain_v, rel=1e-4)
+    assert res["offset"] == pytest.approx(mb.offset_v, abs=1e-5)
+    assert res["full_scale"] == pytest.approx(2.99, abs=0.005)
+    # step: set by the R8, C18 filter, op amp slewing at 1.5 V/us
+    assert res["rise_10_90"] * 1e6 == pytest.approx(8.7, abs=0.1)
+    assert res["settle_up_lsb"] * 1e6 == pytest.approx(33.1, abs=0.3)
+    assert res["opamp_max_slope"] / 1e6 == pytest.approx(1.5, abs=0.02)
+    assert res["overshoot"] < 1e-4
+    # frequency response: the filter sets the bandwidth, close to 40.8 kHz
+    assert res["f3db_rc"] / 1e3 == pytest.approx(40.8, abs=0.05)
+    assert res["f3db_out"] / 1e3 == pytest.approx(40.7, abs=0.1)
+    assert res["f3db_stage"] / 1e6 == pytest.approx(1.58, abs=0.01)

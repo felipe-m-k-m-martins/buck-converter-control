@@ -315,6 +315,37 @@ What the estimate shows:
 
 The loss of every part and the efficiency of both versions are written to [`analysis/results/losses.csv`](analysis/results/losses.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the tables and the RMS check.
 
+## Voltage channel output stage in ngspice (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the measurement board was not built or measured. [`hardware/measurement-board/sim/voltage_channel.cir`](hardware/measurement-board/sim/voltage_channel.cir) is an ngspice netlist of the output stage of the voltage channel with the values of the schematic: the TLV2471 offset and gain stage (R4 = 10 kΩ, R5 = 66.5 kΩ, R6 = 49.9 kΩ, R7 = 38.3 kΩ, reference 5 V) and the R8 = 100 Ω, C18 = 39 nF output filter. The divider and the HCPL-7520 are ideal here: the isolation amplifier is a behavioral source with the gain and offset of `analysis/measurement_board.py` and without its own bandwidth, so the result is the response of the output stage, not of the whole channel. The BAT54S clamps are left out because they do not conduct while the output stays between 0 and 3 V, and the output drives no load (the ADC input is not modelled).
+
+The TLV2471 is a single pole model with the gain bandwidth (2.8 MHz), slew rate (1.5 V/µs) and rail to rail output of the [TI product page](https://www.ti.com/product/TLV2471), supplied from 0 and 5 V. The open loop gain is not given there, so 100 dB is an assumption of the model. [`run_voltage_channel.py`](hardware/measurement-board/sim/run_voltage_channel.py) runs the netlist, compares it with the formulas and draws the figure.
+
+| Result | ngspice | Formula or RC filter alone |
+|---|---|---|
+| DC gain and offset | 0.074649 V/V, 3.54 mV | 0.074650 V/V, 3.54 mV |
+| Output at 40 V | 2.990 V | 2.99 V |
+| Step 0 to 40 V: rise time 10 to 90% | 8.7 µs | 8.6 µs (2.2 RC, RC = 3.9 µs) |
+| Step 0 to 40 V: time to stay within 1 LSB (0.81 mV) | 33.1 µs, same for the step down | 32.0 µs |
+| Overshoot | none | none |
+| -3 dB bandwidth at V_out | 40.7 kHz | 40.8 kHz |
+| -3 dB bandwidth of the op amp stage alone | 1.58 MHz | 2.8 MHz / (1 + R7/R6) = 1.58 MHz |
+
+What the simulation shows:
+
+- **The filter sets the bandwidth.** The op amp stage has a noise gain of 1 + R7/R6 = 1.77, so its closed loop bandwidth is 1.58 MHz, almost 40 times above the output filter. The -3 dB point of the channel output is 40.7 kHz, 0.3% below the 40.8 kHz of the RC filter alone.
+- **The op amp slews, but it does not matter here.** On a full scale step the op amp output rises at its 1.5 V/µs slew rate for about 2 µs, faster than the filter can follow (time constant 3.9 µs). The step at V_out is close to the ideal RC response, about 0.1 µs later, and stays within one ADC step after 33 µs.
+- **DC.** The simulated transfer function agrees with `measurement_board.py` to 0.001% in gain; the largest difference over 0 to 40 V is 53 µV, from the assumed finite open loop gain, far below one ADC step (0.81 mV).
+- The HCPL-7520 bandwidth, the resistor tolerances and the noise are not part of this model, so this is a check of the output stage design, not a prediction of the measured response.
+
+![Step response, frequency response and DC error of the voltage channel output stage](images/voltage-channel-sim.png)
+
+```
+python hardware/measurement-board/sim/run_voltage_channel.py   # needs ngspice, writes images/voltage-channel-sim.png
+```
+
+A test in [`tests/test_analysis.py`](tests/test_analysis.py) runs the netlist and checks the values of the table. The GitHub Actions workflow installs ngspice for it.
+
 ## Repository structure
 
 ```
@@ -335,6 +366,7 @@ tests/test_analysis.py           tests of the Python scripts (run in GitHub Acti
 tests/test_pi_cascade.c          unit checks of the C controller and replay of a Python trace
 tests/test_firmware.py           builds the C controller with gcc and compares it with the Python simulation
 hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
+hardware/measurement-board/sim/  ngspice netlist of the voltage channel output stage and its run script
 images/                          plots and board images
 ```
 
@@ -343,7 +375,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py` and `python analysis/losses.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py` and `python analysis/losses.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

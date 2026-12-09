@@ -1,0 +1,72 @@
+* Voltage channel of the measurement board: output stage (revision 3.0)
+*
+* Simulation only, not tested on hardware. Component values from the
+* schematic and bom.csv. The input divider (R1, R2, R3) and the HCPL-7520 are
+* ideal here: the isolation amplifier is a behavioral source with the gain and
+* offset used in analysis/measurement_board.py, without its own bandwidth.
+* The stage under study is the TLV2471 offset and gain stage (R4 to R7) and
+* the R8, C18 output filter. The BAT54S clamps are left out: they do not
+* conduct while the output stays between 0 and 3 V. The output drives no load.
+*
+* TLV2471 model: single pole with 2.8 MHz gain bandwidth, 1.5 V/us slew rate
+* and rail to rail output (TI product page), open loop gain of 100 dB assumed.
+*
+* Run: ngspice -b voltage_channel.cir
+* The control block writes dc.txt, tran.txt and ac.txt in the working folder.
+
+.param VREF=5 GBW=2.8e6 SR=1.5e6 A0=1e5 CINT=1n PI2=6.283185307179586
+
+.subckt opamp inp inn out vdd vss
+Bgm 0 n1 I = max(-{SR*CINT}, min({SR*CINT}, {PI2*GBW*CINT}*(V(inp)-V(inn))))
+Cint n1 0 {CINT}
+Rint n1 0 {A0/(PI2*GBW*CINT)}
+Bout out 0 V = max(V(vss), min(V(vdd), V(n1)))
+.ends
+
+* 5 V supply of the voltage side, also the reference of the HCPL-7520 and of R6
+Vref vref 0 {VREF}
+
+* Measured voltage: 0 V, step to 40 V at 100 us, back to 0 V at 400 us
+Vmeas vin 0 DC 0 AC 1 PWL(0 0 100u 0 100.01u 40 400u 40 400.01u 0)
+
+* Divider R1, R2, R3 (V_1)
+R1 vin d1 1.3Meg
+R2 d1 v1 1.3Meg
+R3 v1 0 13k
+
+* HCPL-7520, ideal: VREF/2 + VREF/0.512 * V_1 (V_2)
+Biso v2 0 V = {VREF}/2 + {VREF}/0.512*V(v1)
+
+* Offset and gain stage, TLV2471 (U7)
+R4 v2 p 10k
+R5 p 0 66.5k
+R6 vref n 49.9k
+R7 n o 38.3k
+XU7 p n o vref 0 opamp
+
+* Output filter R8, C18 (V_out)
+R8 o vout 100
+C18 vout 0 39n
+
+.control
+set wr_singlescale
+set wr_vecnames
+op
+print v(vout) v(o) v(v2)
+dc Vmeas 0 40 0.5
+wrdata dc.txt v(vout)
+tran 20n 700u
+meas tran v_hi find v(vout) at=390u
+meas tran t10 when v(vout)=0.3 rise=1
+meas tran t90 when v(vout)=2.69 rise=1
+wrdata tran.txt v(vin) v(o) v(vout)
+ac dec 100 10 100Meg
+meas ac g_dc find vdb(vout) at=10
+let g_3db = g_dc - 3
+meas ac f3db_out when vdb(vout)=$&g_3db fall=1
+meas ac f3db_stage when vdb(o)=$&g_3db fall=1
+wrdata ac.txt vdb(vout) vp(vout) vdb(o)
+quit
+.endc
+
+.end
