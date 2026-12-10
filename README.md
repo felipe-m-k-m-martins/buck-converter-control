@@ -346,6 +346,43 @@ python hardware/measurement-board/sim/run_voltage_channel.py   # needs ngspice, 
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) runs the netlist and checks the values of the table. The GitHub Actions workflow installs ngspice for it.
 
+## Tolerances of the voltage channel, Monte Carlo (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the measurement board was not built or measured, so these are simulated boards, not a spread of real ones. [`analysis/tolerance_mc.py`](analysis/tolerance_mc.py) draws 100,000 boards with random component values and computes the gain and offset of the voltage channel of each one with the formulas of `measurement_board.py` (divider R1 to R3, HCPL-7520, offset and gain stage R4 to R7 with the 5 V reference). Each value is drawn uniformly between its limits:
+
+| Component | Tolerance used | Source |
+|---|---|---|
+| R1 to R7 | 1% | resistor tolerance assumed for the board |
+| HCPL-7520 gain, VREF / 0.512 V/V | 5% | gain tolerance at 25 °C, Broadcom (Avago) HCPL-7520 data sheet, [AV02-0956EN](https://docs.broadcom.com/doc/AV02-0956EN) |
+| HCPL-7520 input offset voltage | -6 mV to 6 mV | input offset voltage V_OS, same data sheet |
+
+The 5 V reference is taken as exact. The temperature drift (up to 300 ppm/°C for the HCPL-7520 gain in the same data sheet), the nonlinearity of the isolation amplifier (up to 0.55% in the data sheet) and the op amp errors are not part of this model.
+
+| Tolerances included | Gain spread (std, range) | Output offset (std, range) | Reading error at 40 V, 99% of boards |
+|---|---|---|---|
+| All | 3.0%, -7.2% to +7.4% | 55 mV, -136 to +138 mV | 3.07 V |
+| Resistors only | 0.80%, -2.6% to +2.7% | 18 mV, -49 to +54 mV | 0.82 V |
+| HCPL-7520 gain only | 2.9%, -5.0% to +5.0% | none | 2.09 V |
+| HCPL-7520 offset only | none | 52 mV, -87 to +94 mV | 1.31 V |
+
+The reading error is the error of the firmware formula X = 40/3 · Vout when the nominal scale is used without calibration.
+
+![Gain and offset of 100,000 simulated boards and the error of the reading before calibration](images/tolerance-mc.png)
+
+What the Monte Carlo shows, and why the board needs a calibration:
+
+- **The gain is set by the HCPL-7520.** Its 5% gain tolerance is most of the 3.0% standard deviation of the channel gain; the seven 1% resistors together give 0.8%. Before calibration the reading at 40 V can be off by up to 3 V for 1 board in 100, so the nominal 0.47% gain error of the design is small next to the part tolerances.
+- **The offset comes from a difference of two large terms.** The stage subtracts R7/R6 · VREF (3.8 V) from about 3.8 V, so 1% resistors alone move the output offset by 18 mV (standard deviation), and the 6 mV input offset of the HCPL-7520, multiplied by the 15 V/V from its input to the output, adds 52 mV. Since 1 mV at the output is 13.3 mV at the input, this is an error of up to 1.5 V at 0 V for 1 board in 100.
+- **About half of the boards would have a negative offset.** The op amp output stops at its 0 V rail, so on those boards the lowest voltages read 0 and are lost: below 1.39 V for 1 board in 100 (1.76 V at worst). A two-point calibration fixes the gain and the offset, but it cannot bring back what is clipped at 0 V, so the zero would have to be shifted up by design and taken out by the calibration. Covering every simulated board needs about 140 mV more at the output, which would push the highest boards above 3.3 V at 40 V, so the gain would have to come down a little as well. This was not changed on the board.
+- **The top of the range stays inside the ADC.** No simulated board goes above 3.3 V at 40 V (highest 3.28 V), so a gain calibration only needs to scale down, never to recover a clipped signal.
+- In this linear model a calibration with two known voltages per board removes the gain and offset errors completely; what is left on a real board would be the nonlinearity, the drift and the noise, which are not modelled here. This is the reason for the gain and zero calibration already listed in the measurement board section.
+
+The results of every case are written to [`analysis/results/tolerance_mc.csv`](analysis/results/tolerance_mc.csv), and a test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table.
+
+```
+python analysis/tolerance_mc.py   # 100,000 simulated boards, CSV and figure (about 1 s)
+```
+
 ## Repository structure
 
 ```
@@ -360,6 +397,7 @@ analysis/soft_start.py           reference ramp and current limit with the digit
 analysis/gains_per_point.py      PI gains of both rules at the three operating points (Python)
 analysis/battery_sag.py          battery 24 to 21 V and load steps at the three operating points (Python)
 analysis/losses.py               loss and efficiency estimate with example device parameters (Python)
+analysis/tolerance_mc.py         Monte Carlo of the voltage channel tolerances (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
@@ -375,7 +413,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py` and `python analysis/losses.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py` and `python analysis/tolerance_mc.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

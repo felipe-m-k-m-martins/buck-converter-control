@@ -353,3 +353,26 @@ def test_voltage_channel_ngspice(tmp_path):
     assert res["f3db_rc"] / 1e3 == pytest.approx(40.8, abs=0.05)
     assert res["f3db_out"] / 1e3 == pytest.approx(40.7, abs=0.1)
     assert res["f3db_stage"] / 1e6 == pytest.approx(1.58, abs=0.01)
+
+
+# tolerance_mc.py
+
+def test_tolerance_monte_carlo(tmp_path):
+    import tolerance_mc as tm
+    g0, o0 = tm.nominal()
+    assert g0 == pytest.approx(mb.gain_v, rel=1e-9)
+    assert o0 == pytest.approx(mb.offset_v, rel=1e-9)
+    rows, clip = tm.main(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "tolerance-mc.png").exists()
+    assert (tmp_path / "tolerance_mc.csv").exists()
+    by = {r["case"]: r for r in rows}
+    assert by["all"]["gain_std_pct"] == pytest.approx(3.0, abs=0.05)
+    assert by["all"]["offset_std_mV"] == pytest.approx(55.1, abs=0.5)
+    assert by["resistors only"]["gain_std_pct"] == pytest.approx(0.80, abs=0.02)
+    assert by["resistors only"]["offset_std_mV"] == pytest.approx(18.2, abs=0.3)
+    assert by["HCPL-7520 gain only"]["gain_max_pct"] <= 5.0 + 1e-9
+    assert by["HCPL-7520 offset only"]["offset_std_mV"] == pytest.approx(52.0, abs=0.5)
+    assert by["all"]["err40_p99_V"] == pytest.approx(3.07, abs=0.05)
+    assert clip["share_negative_offset"] == pytest.approx(0.483, abs=0.01)
+    assert clip["dead_zone_p99_V"] == pytest.approx(1.39, abs=0.03)
+    assert clip["share_above_adc_at_40V"] == 0.0
