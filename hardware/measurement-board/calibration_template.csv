@@ -1,0 +1,11 @@
+board,channel,reference,unit,adc_code,samples,source,note
+,voltage,2,V,,,measured,reference voltage read on a meter at the channel input; adc_code is the mean code of the samples
+,voltage,10,V,,,measured,
+,voltage,20,V,,,measured,
+,voltage,30,V,,,measured,
+,voltage,38,V,,,measured,
+,current,2,A,,,measured,reference current read on a meter in series with the load; adc_code is the mean code of the samples
+,current,10,A,,,measured,
+,current,20,A,,,measured,
+,current,30,A,,,measured,
+,current,38,A,,,measured,

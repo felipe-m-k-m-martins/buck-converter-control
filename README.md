@@ -383,6 +383,44 @@ The results of every case are written to [`analysis/results/tolerance_mc.csv`](a
 python analysis/tolerance_mc.py   # 100,000 simulated boards, CSV and figure (about 1 s)
 ```
 
+## Two-point calibration from measured pairs (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Tool and simulation only, not tested on hardware: the measurement board was not built or measured, so no real calibration pairs exist yet, and every number in this section comes from synthetic data. [`analysis/calibration.py`](analysis/calibration.py) turns calibration pairs into the two constants the firmware needs for each channel, X = k · code + b, where code is the 12-bit ADC code and X is in V or A. A pair is a reference value read on a meter at the channel input and the mean ADC code read at the same time. For each board and channel the script draws the line through the lowest and the highest pair that are not clipped (code more than 2 steps away from 0 and from full scale) and uses the other pairs as a check of what is left after calibration.
+
+[`hardware/measurement-board/calibration_template.csv`](hardware/measurement-board/calibration_template.csv) is the file to fill in on the bench: board name, channel, reference value, unit, mean ADC code, number of samples averaged and a note, with suggested points at 2, 10, 20, 30 and 38 V and A. With a filled file:
+
+```
+python analysis/calibration.py --pairs my_pairs.csv   # writes my_pairs_constants.csv next to it
+```
+
+Run without arguments, the script makes a synthetic example: four simulated boards of the Monte Carlo above, with the reference taken as exact and the code rounded to 12 bits without noise. The pairs are in [`analysis/results/calibration_synthetic_pairs.csv`](analysis/results/calibration_synthetic_pairs.csv), marked as synthetic in every row, and the constants in [`calibration_synthetic_constants.csv`](analysis/results/calibration_synthetic_constants.csv).
+
+| Simulated board (synthetic) | Gain of the board | Offset of the board | k | b | Points used | Largest residual on the check pairs |
+|---|---|---|---|---|---|---|
+| sim-1 | 0.07158 V/V | -21.1 mV | 11.256 mV/code (+4.78%) | +289 mV | 2 and 40 V (0 V clipped) | 8.9 mV |
+| sim-2 | 0.07216 V/V | -74.9 mV | 11.163 mV/code (+3.92%) | +1040 mV | 2 and 40 V (0 V clipped) | 4.7 mV |
+| sim-3 | 0.07224 V/V | -3.8 mV | 11.154 mV/code (+3.83%) | +48 mV | 2 and 40 V (0 V clipped) | 4.7 mV |
+| sim-4 | 0.07749 V/V | +20.0 mV | 10.398 mV/code (-3.21%) | -260 mV | 0 and 40 V | 5.2 mV |
+
+The percentages are the difference of k from the nominal 10.742 mV/code of the firmware formula X = 40/3 · Vout. The script also repeats the calibration on 20,000 simulated boards for four choices of the two calibration voltages and gives the largest error of the calibrated reading over 0 to 40 V that comes from rounding the two calibration codes (the rounding of the reading itself, up to half a step, comes on top of it). Results in [`calibration_mc.csv`](analysis/results/calibration_mc.csv):
+
+| Calibration voltages | Boards where the low point is clipped | Error of the constants, median | 99% of boards | Worst board |
+|---|---|---|---|---|
+| 0 and 40 V | 49% | 3.8 mV | 5.5 mV | 5.7 mV |
+| 2 and 38 V | 0% | 4.0 mV | 5.9 mV | 6.2 mV |
+| 5 and 35 V | 0% | 4.4 mV | 6.9 mV | 7.4 mV |
+| 10 and 30 V | 0% | 5.4 mV | 10.0 mV | 11.5 mV |
+
+![Synthetic calibration pairs, reading error before and after calibration and error of the constants for four choices of calibration voltages](images/calibration.png)
+
+What the synthetic example shows:
+
+- **The low point must stay above the dead zone.** About half of the simulated boards have a negative offset and read 0 near 0 V, so a calibration at 0 V would fail on them. The script detects the clipped pairs and moves to the next one; on the four example boards the error of the calibrated reading, rounding of the reading included, is at most 10.8 mV above the dead zone, about one ADC step (10.7 mV), against errors of up to 2.5 V with the nominal scale.
+- **The two points should be far apart.** The rounding of each calibration code is at most half a step, and the error it gives to the line grows outside the two points. With 2 and 38 V the error of the constants stays below 6.2 mV on every simulated board; with 10 and 30 V it reaches 11.5 mV, more than one ADC step. Points at about 2 V and 38 V, the ones in the template, keep the low point above the dead zone of all simulated boards (largest 1.76 V in the Monte Carlo) and the error close to that of a calibration at 0 and 40 V.
+- In this model the reference is exact and there is no noise. On a bench the meter accuracy, the noise and the drift would add to these numbers, and averaging several samples for each pair would reduce the noise; none of this is modelled here.
+
+A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the two-point line, the handling of clipped pairs, the synthetic example and the Monte Carlo results, and runs the script on the template and on a small file of pairs.
+
 ## Repository structure
 
 ```
@@ -398,12 +436,13 @@ analysis/gains_per_point.py      PI gains of both rules at the three operating p
 analysis/battery_sag.py          battery 24 to 21 V and load steps at the three operating points (Python)
 analysis/losses.py               loss and efficiency estimate with example device parameters (Python)
 analysis/tolerance_mc.py         Monte Carlo of the voltage channel tolerances (Python)
+analysis/calibration.py          two-point calibration constants from measured pairs, synthetic example (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
 tests/test_pi_cascade.c          unit checks of the C controller and replay of a Python trace
 tests/test_firmware.py           builds the C controller with gcc and compares it with the Python simulation
-hardware/measurement-board/      schematic, PCB layout, Gerber files and BOM
+hardware/measurement-board/      schematic, PCB layout, Gerber files, BOM and calibration template
 hardware/measurement-board/sim/  ngspice netlist of the voltage channel output stage and its run script
 images/                          plots and board images
 ```
@@ -413,7 +452,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py` and `python analysis/tolerance_mc.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py`, `python analysis/tolerance_mc.py` and `python analysis/calibration.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits

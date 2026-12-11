@@ -4,6 +4,7 @@ Each test runs a script or its functions and checks the numbers quoted in the
 README. Figures are written to a temporary folder, not to images/.
 """
 import contextlib
+import csv
 import io
 import os
 import re
@@ -376,3 +377,71 @@ def test_tolerance_monte_carlo(tmp_path):
     assert clip["share_negative_offset"] == pytest.approx(0.483, abs=0.01)
     assert clip["dead_zone_p99_V"] == pytest.approx(1.39, abs=0.03)
     assert clip["share_above_adc_at_40V"] == 0.0
+
+
+# calibration.py
+
+def test_two_point_recovers_a_line():
+    import calibration as cal
+    ref = np.array([2.0, 10.0, 20.0, 38.0])
+    code = 100 + 90 * ref
+    k, b, lo, hi = cal.two_point(ref, code)
+    assert (lo, hi) == (0, 3)
+    assert k == pytest.approx(1 / 90)
+    assert b == pytest.approx(-100 / 90)
+
+
+def test_two_point_skips_clipped_pairs():
+    import calibration as cal
+    ref = np.array([0.0, 1.0, 5.0, 35.0, 40.0])
+    code = np.array([0, 1, 400, 3500, cal.ADC_MAX])
+    k, b, lo, hi = cal.two_point(ref, code)
+    assert (ref[lo], ref[hi]) == (5.0, 35.0)
+    with pytest.raises(ValueError):
+        cal.two_point(np.array([0.0, 40.0]), np.array([0, cal.ADC_MAX]))
+
+
+def test_calibration_synthetic_example(tmp_path):
+    import calibration as cal
+    consts, mc_rows, gain, offset = cal.example(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "calibration.png").exists()
+    pairs = csv_rows(tmp_path / "calibration_synthetic_pairs.csv")
+    assert pairs and all(r["source"] == "synthetic" for r in pairs)
+    for c, g, o in zip(consts, gain, offset):
+        # the line through the codes matches the board within the 12-bit steps
+        assert c["k_per_code"] == pytest.approx(cal.LSB / g, rel=2e-3)
+        assert c["b"] == pytest.approx(-o / g, abs=cal.K_NOMINAL)
+        assert c["max_residual"] < cal.K_NOMINAL
+    by = {(r["low_V"], r["high_V"]): r for r in mc_rows}
+    assert by[(0.0, 40.0)]["share_low_point_lost"] == pytest.approx(0.49, abs=0.02)
+    assert by[(2.0, 38.0)]["share_low_point_lost"] == 0.0
+    assert by[(2.0, 38.0)]["error_p99_mV"] < 1e3 * cal.K_NOMINAL
+    p99 = [by[p]["error_p99_mV"] for p in cal.POINT_CHOICES[1:]]
+    assert p99 == sorted(p99)
+
+
+def test_calibration_from_a_pairs_file(tmp_path):
+    import calibration as cal
+    assert cal.main(["--pairs", str(cal.TEMPLATE)]) == []
+    path = tmp_path / "pairs.csv"
+    rows = [
+        {"board": "b1", "channel": "current", "reference": str(a), "unit": "A",
+         "adc_code": str(round(a / cal.K_NOMINAL * 1.02 + 15)), "samples": "64",
+         "source": "test", "note": ""}
+        for a in (2, 10, 20, 30, 38)
+    ]
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=cal.FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    with contextlib.redirect_stdout(io.StringIO()):
+        consts = cal.main(["--pairs", str(path)])
+    assert len(consts) == 1
+    assert consts[0]["gain_vs_nominal_pct"] == pytest.approx(100 * (1 / 1.02 - 1), abs=0.05)
+    assert consts[0]["max_residual"] < cal.K_NOMINAL
+    assert (tmp_path / "pairs_constants.csv").exists()
+
+
+def csv_rows(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
