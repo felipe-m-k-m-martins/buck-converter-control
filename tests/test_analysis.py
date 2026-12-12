@@ -445,3 +445,45 @@ def test_calibration_from_a_pairs_file(tmp_path):
 def csv_rows(path):
     with open(path, newline="") as f:
         return list(csv.DictReader(f))
+
+
+# buck_240w.py
+
+def test_buck_240w(tmp_path):
+    pytest.importorskip("control")
+    import buck_240w as bk
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        out = bk.main(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "buck-240w.png").exists()
+    assert (tmp_path / "buck_240w.csv").exists()
+    g = out["gains"]
+    assert g["Kp_i"] == pytest.approx(0.0280, abs=1e-4)
+    assert g["Kp_v"] == pytest.approx(8.545, abs=1e-3)
+    # same sampled current loop margin as the three operating points, for the design bus voltage
+    assert out["margins"][32.0][0] == pytest.approx(48.6, abs=0.2)
+    assert out["margins"][26.0][0] > out["margins"][32.0][0] > out["margins"][36.0][0] > 45
+    assert out["readme_margin"][0] == pytest.approx(-15.5, abs=0.2)
+    by = {(r["vdc"], round(r["ripple_pp"], 2)): r for r in out["rows"]}
+    assert bk.RIPPLE_60MF == pytest.approx(1.167, abs=1e-3)
+    for r in out["rows"]:
+        c, o = r["closed"], r["open"]
+        rej = 20 * np.log10(c["vo_120_amp"] / c["vbus_120_amp"])
+        # the switched simulation agrees with the averaged model at 120 Hz
+        assert rej == pytest.approx(20 * np.log10(r["model"]), abs=0.5)
+        # the loop reduces the 120 Hz ripple about 100 times against a fixed duty cycle
+        assert o["vo_120_pp"] / c["vo_120_pp"] > 60
+        assert not c["at_limit"]
+        assert abs(c["vo_mean"] - bk.VO) < 0.005
+        # 25% load step: dip of about 2% of Vo, back within 1% in about 1.6 ms
+        assert -0.33 < c["up"][0] < -0.29 and 0.31 < c["down"][0] < 0.34
+        assert 1.4 < c["up"][1] < 1.8 and 1.4 < c["down"][1] < 1.8
+    nominal = by[(32.0, 1.17)]["closed"]
+    assert nominal["vo_120_pp"] * 1e3 == pytest.approx(5.06, abs=0.05)
+    assert nominal["iL_pp_max"] == pytest.approx(2.85, abs=0.02)
+    assert nominal["vo_sw_pp_max"] * 1e3 == pytest.approx(2.62, abs=0.05)
+    # inductor ripple of about 20% at the highest bus voltage, as in the sizing
+    assert by[(36.0, 1.17)]["closed"]["iL_pp_max"] / bk.VO == pytest.approx(0.20, abs=0.005)
+    # duty cycle range of the sizing, 0.43 to 0.60, plus the 120 Hz swing
+    assert by[(36.0, 5.0)]["closed"]["d_min"] > 0.39
+    assert by[(26.0, 5.0)]["closed"]["d_max"] < 0.67

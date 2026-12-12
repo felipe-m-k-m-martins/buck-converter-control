@@ -421,6 +421,38 @@ What the synthetic example shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the two-point line, the handling of clipped pairs, the synthetic example and the Monte Carlo results, and runs the script on the template and on a small file of pairs.
 
+## 240 W synchronous buck at 100 kHz with bus ripple (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the 240 W bench prototype was sized but not built. [`analysis/buck_240w.py`](analysis/buck_240w.py) simulates the switched synchronous buck of the sizing in the section on the next stage: 1 Ω load at 15.5 V (240 W), L = 28.5 µH, C = 2 x 680 µF, 100 kHz, DC bus from 26 to 36 V with 32 V nominal. The switches, the inductor and the capacitors are ideal (no on resistance, dead time, winding resistance or ESR). In a synchronous buck the low side switch conducts whenever the high side is off, so the inductor current may reverse and the converter stays in continuous conduction at any load. The state is propagated exactly over each switch interval with matrix exponentials, so the duty cycle is not quantized by an integration step.
+
+The DC bus is the rectified 60 Hz mains, so it carries a ripple at 120 Hz, modeled as a sine added to the DC voltage. The sizing gives 2.5 V peak to peak with 28 mF; the same bus current gives 2.5 V x 28 / 60 = 1.17 V with the 60 mF of the bill of materials. The simulation uses 1.17 V and, as harder cases, 2.5 V and 5 V. A sine has the fundamental of the real ripple of a capacitor input rectifier but not its harmonics.
+
+The controller is the digital cascaded PI of the previous sections (Tustin, sampled once per period at the start of a center-aligned PWM period, duty cycle applied in the next period, limited to 0 to 0.95 with conditional integration), with the gains of the digital rule (fc_i = fsw / 20, PI zero at fc_i / 4, fc_v = fc_i / 5, zero on the RC pole) for the 32 V bus: Kp_i = 0.0280, Ki_i = 220, Kp_v = 8.55 and Ki_v = 6283. The README rule (fc_i = fsw / 10, zero at fc_i) gives -15.5° on the sampled current loop here as well, so it is not used. Test sequence: steady state with the bus ripple, load from 1 Ω to 0.8 Ω (25% more power) at 40 ms and back at 50 ms. The same steady state is also run with a fixed duty cycle of 15.5 V / Vbus (open loop) for comparison.
+
+| Bus | Sampled phase margins, current and voltage loops | Inductor ripple (peak to peak) | 120 Hz output ripple, bus 1.17 V / 2.5 V / 5 V | Same with a fixed duty cycle | Duty cycle range, bus 5 V | Load step 1 to 0.8 Ω: dip, back within 1% |
+|---|---|---|---|---|---|---|
+| 26 V | 50.8° at 4.25 kHz, 87.1° | 2.27 A (14.6%) | 7.7 / 16.5 / 33.4 mV | 0.71 / 1.52 / 3.05 V | 0.54 to 0.66 | -0.31 V (-2.0%), 1.6 ms |
+| 32 V | 48.6° at 5.16 kHz, 87.8° | 2.85 A (18.4%) | 5.1 / 10.9 / 21.9 mV | 0.58 / 1.24 / 2.48 V | 0.45 to 0.53 | -0.32 V (-2.1%), 1.6 ms |
+| 36 V | 46.7° at 5.78 kHz, 88.1° | 3.13 A (20.2%) | 4.0 / 8.6 / 17.3 mV | 0.51 / 1.10 / 2.20 V | 0.40 to 0.46 | -0.32 V (-2.1%), 1.7 ms |
+
+The inductor ripple is for the 1.17 V bus ripple; the 120 Hz output ripple is the peak to peak value of the output voltage averaged over each switching period, over two periods of the bus ripple.
+
+What the simulation shows:
+
+- **The current loop rejects the bus ripple.** With a fixed duty cycle the output follows the bus, 0.58 V peak to peak at 32 V for 1.17 V on the bus (a little more than D x 1.17 V because the 808 Hz LC resonance lifts the 120 Hz response). With the cascaded PI the output ripple at 120 Hz falls to 5.1 mV, 0.03% of 15.5 V, which is 47 dB below the bus ripple (44 dB at 26 V, 49 dB at 36 V). The ratio is the same for the three ripple amplitudes, so the loop stays linear, and it agrees within 0.1 dB with the averaged linear model of the same loops with a delay of 1.5 periods, which the script also computes.
+- **Same margins as the three operating points.** The rule places the crossovers relative to L, C and fsw, so at the 32 V design point the sampled current loop has 48.6°, as at the 12, 60 and 120 W points. The current loop gain is proportional to the bus voltage, so at 36 V the margin falls to 46.7° and at 26 V it rises to 50.8°; the gains designed for 32 V can stay as they are over the whole bus range.
+- **Ripple and duty cycle match the sizing.** The inductor ripple is 20.2% at 36 V, the 20% of the sizing at the highest bus voltage, and less at lower voltages. The duty cycle moves around 15.5 V / Vbus, 0.43 to 0.60 from 36 to 26 V, and the 120 Hz swing adds about ±0.06 with 5 V of bus ripple, far from the 0.95 limit. The switching ripple of the output is 2.6 mV peak to peak with these ideal capacitors.
+- **Load step.** At 100 kHz the loops are five times faster than at 20 kHz, so a 25% load step moves the output by only about 2% and it is back within 1% in about 1.6 ms, at every bus voltage.
+- The losses, the dead time, the capacitor ESR and the transformer and rectifier are not part of this model; the bus is an ideal source with a sine ripple. The currents and stresses of the parts are a later step.
+
+![120 Hz output ripple with and without the loop, switching waveforms, load step and rejection of the bus ripple of the 240 W buck](images/buck-240w.png)
+
+The results of every case are written to [`analysis/results/buck_240w.csv`](analysis/results/buck_240w.csv), and a test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table and the agreement with the averaged model.
+
+```
+python analysis/buck_240w.py   # nine bus cases with the closed loop and the fixed duty cycle, CSV and figure (about 6 s)
+```
+
 ## Repository structure
 
 ```
@@ -437,6 +469,7 @@ analysis/battery_sag.py          battery 24 to 21 V and load steps at the three 
 analysis/losses.py               loss and efficiency estimate with example device parameters (Python)
 analysis/tolerance_mc.py         Monte Carlo of the voltage channel tolerances (Python)
 analysis/calibration.py          two-point calibration constants from measured pairs, synthetic example (Python)
+analysis/buck_240w.py            switched 240 W synchronous buck at 100 kHz with 120 Hz bus ripple (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
@@ -452,7 +485,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py`, `python analysis/tolerance_mc.py` and `python analysis/calibration.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py`, `python analysis/tolerance_mc.py`, `python analysis/calibration.py` and `python analysis/buck_240w.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits
