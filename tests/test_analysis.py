@@ -487,3 +487,41 @@ def test_buck_240w(tmp_path):
     # duty cycle range of the sizing, 0.43 to 0.60, plus the 120 Hz swing
     assert by[(36.0, 5.0)]["closed"]["d_min"] > 0.39
     assert by[(26.0, 5.0)]["closed"]["d_max"] < 0.67
+
+
+# buck_240w_stress.py
+
+def test_buck_240w_stress(tmp_path):
+    pytest.importorskip("control")
+    import buck_240w as bk
+    import buck_240w_stress as st
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        out = st.main(images=tmp_path, results=tmp_path)
+    assert (tmp_path / "buck-240w-stress.png").exists()
+    assert (tmp_path / "buck_240w_stress.csv").exists()
+    rows = out["rows"]
+    keys = ("duty", "il_peak_A", "il_rms_A", "hs_rms_A", "ls_rms_A", "cout_rms_total_A",
+            "cbus_hf_rms_A", "bus_avg_A")
+    for vin in bk.VBUS_RANGE:
+        cf = [r for r in rows if r["case"] == "closed_form" and r["vbus_V"] == vin][0]
+        ex = [r for r in rows if r["case"] == "exact" and r["vbus_V"] == vin][0]
+        # the closed form agrees with the exact switched steady state
+        for k in keys:
+            assert ex[k] == pytest.approx(cf[k], rel=5e-3)
+        # the switch currents add up to the inductor current
+        assert cf["hs_rms_A"] ** 2 + cf["ls_rms_A"] ** 2 == pytest.approx(cf["il_rms_A"] ** 2, rel=1e-9)
+        # the bus supplies the output power on average
+        assert cf["bus_avg_A"] * vin == pytest.approx(bk.VO ** 2 / bk.R_LOAD, rel=1e-9)
+    at36 = [r for r in rows if r["case"] == "closed_form" and r["vbus_V"] == 36.0][0]
+    assert at36["il_ripple_pp_A"] / (bk.VO / bk.R_LOAD) == pytest.approx(st.RIPPLE_TARGET, abs=0.005)
+    hs = max(r["hs_rms_A"] for r in rows if r["case"] == "closed_form")
+    ls = max(r["ls_rms_A"] for r in rows if r["case"] == "closed_form")
+    assert hs == pytest.approx(11.98, abs=0.01) and ls == pytest.approx(11.72, abs=0.01)
+    # highest inductor current stays under the 22 A of the sizing, also with the load step
+    peaks = [lp["peak_step"] for lp in out["loops"].values()]
+    assert 20.4 < max(peaks) < st.I_SAT_MIN[0]
+    worst_l = max(r["il_peak_A"] for r in rows if r["case"] in ("inductor_range", "load_0.8_ohm"))
+    assert worst_l < st.I_SAT_MIN[0]
+    # drain voltage with the harder bus ripple is about half of the 75 V rating
+    assert max(vdc + st.RIPPLE_WORST / 2 for vdc in bk.VBUS_RANGE) / st.V_MOSFET < 0.52

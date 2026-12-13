@@ -453,6 +453,46 @@ The results of every case are written to [`analysis/results/buck_240w.csv`](anal
 python analysis/buck_240w.py   # nine bus cases with the closed loop and the fixed duty cycle, CSV and figure (about 6 s)
 ```
 
+## Current stresses of the 240 W buck (December 2026)
+
+Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the 240 W bench prototype was sized but not built, and nothing here was measured. [`analysis/buck_240w_stress.py`](analysis/buck_240w_stress.py) takes the converter of the previous section (1 Ω load at 15.5 V, L = 28.5 µH, 2 x 680 µF, 100 kHz, ideal switches, inductor and capacitors) and gives the currents that the parts of the sizing have to carry: RMS, average and peak currents of the high side and low side MOSFETs and of the inductor, the RMS current of the output capacitors, and the switching frequency part of the bus capacitor current (the pulsed input current of the buck minus its average, which the bus capacitors supply).
+
+The currents are computed in two ways: with the closed form of the triangular inductor current (ripple ΔI = (Vbus - Vo) D / (L fsw), peak Io + ΔI/2, inductor RMS sqrt(Io² + ΔI²/12), high side RMS sqrt(D) times that, low side RMS sqrt(1 - D) times that, output capacitor RMS ΔI/sqrt(12), bus capacitor RMS sqrt(D (Io² + ΔI²/12) - (D Io)²)), and from the exact periodic steady state of the switched converter (matrix exponentials, sampled finely inside each switch interval). The two agree within 0.2% at the three bus voltages. The highest inductor current is also taken from the closed loop simulation of `buck_240w.py`, with the 120 Hz bus ripple and the load step from 1 Ω to 0.8 Ω, and the closed form is repeated at the ends of the 27 to 33 µH inductor range of the sizing.
+
+| Bus (DC) | Duty cycle | Inductor ripple, peak, RMS | High side MOSFET RMS / average | Low side MOSFET RMS / average | Output capacitors RMS (total, each) | Bus capacitor RMS at the switching frequency | Bus average current |
+|---|---|---|---|---|---|---|---|
+| 26 V | 0.596 | 2.20 A, 16.60 A, 15.51 A | 11.98 / 9.24 A | 9.86 / 6.26 A | 0.63 A, 0.32 A | 7.62 A | 9.24 A |
+| 32 V | 0.484 | 2.80 A, 16.90 A, 15.52 A | 10.80 / 7.51 A | 11.15 / 7.99 A | 0.81 A, 0.41 A | 7.77 A | 7.51 A |
+| 36 V | 0.431 | 3.10 A, 17.05 A, 15.53 A | 10.19 / 6.67 A | 11.72 / 8.83 A | 0.89 A, 0.45 A | 7.70 A | 6.67 A |
+
+Harder cases, highest inductor current:
+
+| Case | Highest inductor current |
+|---|---|
+| 1 Ω, 27 µH (lowest inductance of the range), bus 36 V | 17.13 A (ripple 21.1%) |
+| 0.8 Ω in steady state (25% more power), bus 26 / 36 V | 20.47 / 20.92 A |
+| 0.8 Ω and 27 µH, bus 36 V | 21.01 A |
+| Closed loop with 1.17 V of bus ripple, load step 1 to 0.8 Ω, bus 26 / 32 / 36 V | 20.49 / 20.79 / 20.93 A |
+| Closed loop with 5 V of bus ripple, load step 1 to 0.8 Ω, bus 26 / 32 / 36 V | 20.58 / 20.85 / 20.98 A |
+
+Comparison with the sizing in the section on the next stage:
+
+- **Inductor.** The ripple is 3.10 A at 36 V, 20.0% of the 15.5 A load current, as in the sizing (14% at 26 V). The peak current is 17.1 A at 240 W and 21.0 A in the worst case simulated here (25% load step with 27 µH at 36 V). The loop has almost no overshoot on the inductor current after the step: the peak in the closed loop is within 0.1 A of the steady state peak at 0.8 Ω. The saturation current of 22 to 25 A of the sizing is above all these cases, with a margin of about 1 A (5%) to 22 A and 4 A to 25 A. The start up is not simulated here, so the soft start and current limit of the earlier section would have to keep the start up current under the same value. The inductor carries 15.5 A RMS, almost all of it DC.
+- **MOSFETs.** In a synchronous buck the high side carries the current for D of the period and the low side for 1 - D, so the high side is the more stressed switch at low bus voltage (12.0 A RMS at 26 V) and the low side at high bus voltage (11.7 A RMS at 36 V), 15.0 A and 14.6 A with the 0.8 Ω load. The peak current of both is the inductor peak. With ideal switches the drain voltage is the bus voltage, 38.5 V at most with 5 V of ripple on a 36 V bus, about half of the 75 V rating of the IRFB3077 of the sizing; the ringing of the switch node and the dead time are not modeled.
+- **Output capacitors.** The ripple current is small, 0.89 A RMS at 36 V for the two capacitors together (0.45 A each, 0.47 A each with 27 µH), because the inductor ripple is only 20%.
+- **Bus capacitors.** The buck draws a pulsed current from the bus, so the bus capacitors carry 7.6 to 7.8 A RMS at 100 kHz and its harmonics at 240 W (9.5 to 9.7 A with the 0.8 Ω load). The sizing gives the bus capacitance from the 120 Hz voltage ripple; the ripple current rating of the bus capacitors also has to cover this switching current, on top of the 120 Hz current from the rectifier, which is not modeled here.
+- **Average bus current.** Po / Vbus, 6.7 A at 36 V to 9.2 A at 26 V (11.5 A with the 0.8 Ω load at 26 V). The peak and RMS currents of the bridge rectifier and of the transformer depend on the charging pulses of the 60 mF bus and are not part of this model.
+
+Limits: ideal switches, inductor and capacitors, so there is no conduction or switching loss, no dead time, no winding resistance and no ESR, and the bus is an ideal source with a sine ripple. The values are the currents the parts have to carry; the losses and temperatures that follow from them depend on the parts chosen and are not computed here.
+
+![Waveforms of one period, RMS currents at the three bus voltages, inductor current during the load step and peak inductor current against bus voltage and inductance](images/buck-240w-stress.png)
+
+The currents of every case are written to [`analysis/results/buck_240w_stress.csv`](analysis/results/buck_240w_stress.csv), and a test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the agreement of the closed form with the exact steady state, the values of the tables and the peak against the 22 A of the sizing.
+
+```
+python analysis/buck_240w_stress.py   # closed form, exact steady state and six closed loop runs, CSV and figure (about 5 s)
+```
+
 ## Repository structure
 
 ```
@@ -470,6 +510,7 @@ analysis/losses.py               loss and efficiency estimate with example devic
 analysis/tolerance_mc.py         Monte Carlo of the voltage channel tolerances (Python)
 analysis/calibration.py          two-point calibration constants from measured pairs, synthetic example (Python)
 analysis/buck_240w.py            switched 240 W synchronous buck at 100 kHz with 120 Hz bus ripple (Python)
+analysis/buck_240w_stress.py     RMS and peak currents of the parts of the 240 W buck (Python)
 analysis/results/                CSV output of the analysis scripts
 firmware/pi_cascade.c, .h        cascaded PI in C with anti-windup (PC tests only, not run on a microcontroller)
 tests/test_analysis.py           tests of the Python scripts (run in GitHub Actions)
@@ -485,7 +526,7 @@ Comments in the MATLAB scripts are in Portuguese.
 ## How to reproduce
 
 - **MATLAB:** run `analysis/buck_cascade_design.m` (Control System Toolbox). Parameters are at the top of the script.
-- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py`, `python analysis/tolerance_mc.py`, `python analysis/calibration.py` and `python analysis/buck_240w.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
+- **Python:** `pip install control numpy matplotlib`, then `python analysis/verify_cascade.py`, `python analysis/switching_simulation.py`, `python analysis/measurement_board.py`, `python analysis/esr_ripple.py`, `python analysis/digital_pi.py`, `python analysis/soft_start.py`, `python analysis/gains_per_point.py`, `python analysis/battery_sag.py`, `python analysis/losses.py`, `python analysis/tolerance_mc.py`, `python analysis/calibration.py`, `python analysis/buck_240w.py` and `python analysis/buck_240w_stress.py` (also need scipy, which comes with `control`). To run the tests: `pip install pytest`, then `pytest tests` (the C tests also need gcc, and the voltage channel test needs ngspice).
 - **Board:** `hardware/measurement-board/gerber.zip` can be sent directly to a PCB manufacturer. `bom.csv` lists every component with its designator.
 
 ## Credits
