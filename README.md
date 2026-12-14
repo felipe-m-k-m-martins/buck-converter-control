@@ -8,6 +8,16 @@ Design and control of a 24 V buck converter that heats the steel tape of a fiber
 
 The research context is leak detection in dams with distributed fiber-optic temperature sensing: the cable is heated in a controlled way, and wet regions remove heat faster than dry ones. The corrugated steel tape inside an armored optical cable is used as the heating element, so the work starts by modeling it as a resistive load. A buck converter fed by a 24 V battery bank then delivers the heating power, regulated by a cascaded current and voltage PI controller.
 
+What the repository holds: the load model, the converter design for the three operating points, the cascaded PI design with its simulations, the measurement board design down to the Gerber files and the sizing of a 240 W bench prototype. The converter and the measurement board were not tested on a bench. Everything in the follow-up study of December 2026, at the end of this page, is simulation or software only.
+
+## Contents
+
+- [Load and converter design](#load-and-converter-design), [control design](#control-design) and [switched simulation](#switched-simulation)
+- [Measurement board](#measurement-board)
+- [Next stage: 240 W bench prototype (sizing)](#next-stage-240-w-bench-prototype-sizing)
+- [Follow-up study (December 2026)](#follow-up-study-december-2026): tests, digital control, protections, losses, board tolerances and calibration, 240 W simulation
+- [Timeline](#timeline), [repository structure](#repository-structure) and [how to reproduce](#how-to-reproduce)
+
 ## Load and converter design
 
 - Load: corrugated steel tape of the cable, modeled from its geometry and resistivity, about 1 Ω over 12 m at operating temperature
@@ -88,7 +98,6 @@ Board that measures the DC voltage and current at the converter load and sends b
 - **Output protection:** BAT54S diodes clamp both outputs to the 0 to 3.3 V range.
 - **Board:** 140 x 100 mm, two layers, with 19 test pads on the signals and supplies and eight indicator LEDs.
 
-
 Transfer functions, from the component values (`python analysis/measurement_board.py`):
 
 | | Voltage channel | Current channel |
@@ -118,11 +127,31 @@ Sizing and a preliminary bill of materials for a mains-fed bench prototype (May 
 - Synchronous buck at 100 kHz with IRFB3077 MOSFETs (75 V): duty cycle from 0.43 to 0.60, 27 to 33 µH inductor for 20% current ripple (28.5 µH calculated), saturation current of at least 22 to 25 A, 2 x 680 µF low-ESR output capacitors.
 - Input protection with a slow-blow fuse, MOV and NTC inrush limiter; the control loop is the next step.
 
-## Automated tests (December 2026)
+## Follow-up study (December 2026)
+
+The research period ended in July 2026. The sections below were added in December 2026, after the research period, as a follow-up study of the design. They are simulations, software tools and estimates only: none of them was tested on hardware, and the converter and the measurement board were not built or measured for them. The results of the research period above are unchanged.
+
+| Study | Script | Main result (simulation only) |
+|---|---|---|
+| [Automated tests](#automated-tests-december-2026) | `tests/` | the scripts are rerun on every push and checked against the numbers of this README |
+| [Capacitor ESR](#output-ripple-with-capacitor-esr-december-2026) | `analysis/esr_ripple.py` | the 1% output ripple limit is kept up to 236 to 252 mΩ of ESR |
+| [Digital PI with one period of delay](#digital-pi-with-one-period-of-delay-december-2026) | `analysis/digital_pi.py` | the analytic gains become unstable when sampled (-15.5°); the digital rule gives 48.6° and 78° |
+| [C implementation](#c-implementation-of-the-cascaded-pi-december-2026) | `firmware/pi_cascade.c` | same duty cycle as Python in double precision, within 2e-5 in float (PC tests only) |
+| [Soft start and current limit](#soft-start-and-current-limit-december-2026) | `analysis/soft_start.py` | an 18 A limit holds the overload current and cuts the overshoot after it from 91.6% to 11.7% |
+| [Gains for each operating point](#gains-for-each-operating-point-december-2026) | `analysis/gains_per_point.py` | same phase margins at 12, 60 and 120 W; gains of both rules in a table |
+| [Battery sag and load steps](#battery-sag-and-load-steps-at-the-three-operating-points-december-2026) | `analysis/battery_sag.py` | a 24 to 21 V step dips the output by 1.6 to 2.5%; a 25% load step by about 14% |
+| [Loss and efficiency estimate](#loss-and-efficiency-estimate-december-2026) | `analysis/losses.py` | 87% to 93% with a diode, 94.2% to 94.6% synchronous, with example device parameters |
+| [Voltage channel in ngspice](#voltage-channel-output-stage-in-ngspice-december-2026) | `hardware/measurement-board/sim/` | -3 dB at 40.7 kHz, within 1 LSB 33.1 µs after a full scale step |
+| [Voltage channel tolerances](#tolerances-of-the-voltage-channel-monte-carlo-december-2026) | `analysis/tolerance_mc.py` | 3.0% gain spread, mostly from the HCPL-7520, so the board needs a calibration |
+| [Two-point calibration](#two-point-calibration-from-measured-pairs-december-2026) | `analysis/calibration.py` | tool and template for the bench; with points at 2 and 38 V the constants are within 6.2 mV (synthetic data) |
+| [240 W buck with bus ripple](#240-w-synchronous-buck-at-100-khz-with-bus-ripple-december-2026) | `analysis/buck_240w.py` | the loop brings 1.17 V of 120 Hz bus ripple down to 5.1 mV at the output at 32 V |
+| [Current stresses of the 240 W buck](#current-stresses-of-the-240-w-buck-december-2026) | `analysis/buck_240w_stress.py` | highest inductor current 21.0 A in the cases simulated, under the 22 A saturation current of the sizing |
+
+### Automated tests (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. These are software tests of the simulation scripts only; the converter and the measurement board were not tested on a bench. [`tests/test_analysis.py`](tests/test_analysis.py) runs `verify_cascade.py`, `measurement_board.py` and `switching_simulation.py` and checks that they still give the numbers quoted in this README (phase margins, step response, ripple at the three operating points, load step, board gains and filter cutoff). The GitHub Actions workflow in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs them on every push. The tests write their figures to a temporary folder, so `images/` is left unchanged.
 
-## Output ripple with capacitor ESR (December 2026)
+### Output ripple with capacitor ESR (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The switched simulation above uses an ideal output capacitor. [`analysis/esr_ripple.py`](analysis/esr_ripple.py) adds an equivalent series resistance (ESR) in series with the capacitor and finds the periodic steady state of the switched converter exactly, with matrix exponentials of the on and off states, at the three operating points of the design table (open loop, nominal duty cycle, 24 V input). The ESR values are a sweep, not the data of a specific capacitor.
 
@@ -141,7 +170,7 @@ Output voltage ripple, peak to peak, in % of the output voltage. Above a few ten
 
 ![Output voltage ripple against capacitor ESR](images/esr-ripple.png)
 
-## Digital PI with one period of delay (December 2026)
+### Digital PI with one period of delay (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The controllers above run in continuous time. A microcontroller would sample the current and the voltage once per switching period and apply the new duty cycle one period later. [`analysis/digital_pi.py`](analysis/digital_pi.py) models that controller on the switched converter of the worked example (L = 220 µH, C = 470 µF, R = 1 Ω, 20 kHz): both PIs discretized with the Tustin rule at T = 50 µs, center-aligned PWM with iL and vo sampled at the start of each period (the middle of the off time, where the inductor current crosses its average), the duty cycle applied in the next period, and the same saturation and anti-windup as the continuous controller. The phase margins come from the averaged model discretized with zero-order hold plus one period of delay.
 
@@ -165,7 +194,7 @@ What the simulation shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the margins, the instability with the analytic gains and the step and duty cycle values of the table.
 
-## C implementation of the cascaded PI (December 2026)
+### C implementation of the cascaded PI (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation and PC tests only: this code was not run on a microcontroller or on the converter. [`firmware/pi_cascade.c`](firmware/pi_cascade.c) and [`firmware/pi_cascade.h`](firmware/pi_cascade.h) implement in C the digital controller of the previous section: voltage PI that gives the current reference, current PI that gives the duty cycle, both with Tustin integrators at one switching period, duty cycle limited to 0 to 0.95, and anti-windup by conditional integration (when the duty cycle is at a limit, neither integrator moves in that step). The interrupt routine of the PWM would call `pi_cascade_step()` once per period with the samples of vo and iL and load the result for the next period. The code uses `float` by default, as on a microcontroller with a single precision FPU, and builds with `-DPI_REAL=double` for the comparison with Python. It has no hardware access, so the ADC scaling and the PWM register writes are left to the target project.
 
@@ -185,7 +214,7 @@ gcc -std=c99 -Wall -Wextra -O2 -Ifirmware firmware/pi_cascade.c tests/test_pi_ca
 ./test_pi_cascade                  # unit checks only
 ```
 
-## Soft start and current limit (December 2026)
+### Soft start and current limit (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. [`analysis/soft_start.py`](analysis/soft_start.py) adds two protections to the digital cascaded PI of the previous sections (Tustin, sampled at 20 kHz, one period of delay, digital gains) on the switched converter of the worked example (L = 220 µH, C = 470 µF, R = 1 Ω, 24 V input):
 
@@ -214,7 +243,7 @@ What the simulation shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table and the effect of the ramp length.
 
-## Gains for each operating point (December 2026)
+### Gains for each operating point (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. The worked example of the control design uses L = 220 µH and C = 470 µF, which is not one of the three operating points. [`analysis/gains_per_point.py`](analysis/gains_per_point.py) applies the same rule to the 12, 60 and 120 W points, with the inductor, capacitor and switching frequency of the design table, a 24 V input and the load R = Vo²/P (0.998, 1.001 and 1.001 Ω):
 
@@ -244,13 +273,13 @@ What the calculation shows:
 - **Same margins at every point.** The rule places the crossovers relative to L, C and fsw, so the current loop always has 51.8° (README rule) or 76.3° (digital rule) and the voltage loop 90°, whatever the operating point. Only the gains change: Kp_i follows L, Kp_v follows C, and the 120 W point is 2.5 times faster because it switches at 50 kHz.
 - **The sampled loop sets the same limit at all points.** The sample and hold and the one period of delay cost the same phase at fsw / 10 for 20 and 50 kHz, so the README rule gives -15.5° on the sampled current loop at all three points, as in the worked example; the voltage loop margin is then not defined. With the digital rule the current loop keeps 48.6° at every point and the voltage loop 80 to 82°.
 - **The README rule asks for more duty cycle than the converter has.** On a 0 to Vo step the proportional gains of the README rule ask for a duty cycle of 1.62 at 60 W and 1.53 at 120 W, so the 0.95 limit and the anti-windup would act during the start and the linear settling times of 1.6 and 0.6 ms would not be reached; at 12 and 60 W the duty cycle also goes briefly below 0. With the digital rule the duty cycle stays between 0.13 and 0.46 at all points, inside the limits, so the linear step is representative.
-- These are steps on the averaged model, without PWM, current limit or battery variation. The switched simulation of these gains with the battery voltage and load changes is a later step.
+- These are steps on the averaged model, without PWM, current limit or battery variation. The switched simulation of these gains with the battery voltage and load changes is a later step (see the next section).
 
 ![Reference step at the three operating points with the README rule](images/gains-per-point.png)
 
 The gains of both rules and the margins are also written to [`analysis/results/gains_per_point.csv`](analysis/results/gains_per_point.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the gains, the margins, the worked example and the duty cycle values of the tables.
 
-## Battery sag and load steps at the three operating points (December 2026)
+### Battery sag and load steps at the three operating points (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware. [`analysis/battery_sag.py`](analysis/battery_sag.py) runs the digital cascaded PI (Tustin, sampled once per switching period, duty cycle applied in the next period, duty cycle limited to 0 to 0.95 with conditional integration) on the switched converter of each operating point of the design table, with the gains of the digital rule of the previous section, designed for 24 V. Each run starts in steady state at 24 V:
 
@@ -277,7 +306,7 @@ What the simulation shows:
 
 The deviations and settling times of every event are written to [`analysis/results/battery_sag.csv`](analysis/results/battery_sag.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the table.
 
-## Loss and efficiency estimate (December 2026)
+### Loss and efficiency estimate (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. This is an estimate only: simulation only, not tested on hardware, nothing here was measured. The design table fixes the inductor, the capacitor and the switching frequency of each point, but not the semiconductors, so [`analysis/losses.py`](analysis/losses.py) uses **example device parameters** chosen for this estimate, of the order of a 60 V class MOSFET, a Schottky diode and a power inductor. They are not the data of a specific part:
 
@@ -315,7 +344,7 @@ What the estimate shows:
 
 The loss of every part and the efficiency of both versions are written to [`analysis/results/losses.csv`](analysis/results/losses.csv). A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the values of the tables and the RMS check.
 
-## Voltage channel output stage in ngspice (December 2026)
+### Voltage channel output stage in ngspice (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the measurement board was not built or measured. [`hardware/measurement-board/sim/voltage_channel.cir`](hardware/measurement-board/sim/voltage_channel.cir) is an ngspice netlist of the output stage of the voltage channel with the values of the schematic: the TLV2471 offset and gain stage (R4 = 10 kΩ, R5 = 66.5 kΩ, R6 = 49.9 kΩ, R7 = 38.3 kΩ, reference 5 V) and the R8 = 100 Ω, C18 = 39 nF output filter. The divider and the HCPL-7520 are ideal here: the isolation amplifier is a behavioral source with the gain and offset of `analysis/measurement_board.py` and without its own bandwidth, so the result is the response of the output stage, not of the whole channel. The BAT54S clamps are left out because they do not conduct while the output stays between 0 and 3 V, and the output drives no load (the ADC input is not modelled).
 
@@ -346,7 +375,7 @@ python hardware/measurement-board/sim/run_voltage_channel.py   # needs ngspice, 
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) runs the netlist and checks the values of the table. The GitHub Actions workflow installs ngspice for it.
 
-## Tolerances of the voltage channel, Monte Carlo (December 2026)
+### Tolerances of the voltage channel, Monte Carlo (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the measurement board was not built or measured, so these are simulated boards, not a spread of real ones. [`analysis/tolerance_mc.py`](analysis/tolerance_mc.py) draws 100,000 boards with random component values and computes the gain and offset of the voltage channel of each one with the formulas of `measurement_board.py` (divider R1 to R3, HCPL-7520, offset and gain stage R4 to R7 with the 5 V reference). Each value is drawn uniformly between its limits:
 
@@ -383,7 +412,7 @@ The results of every case are written to [`analysis/results/tolerance_mc.csv`](a
 python analysis/tolerance_mc.py   # 100,000 simulated boards, CSV and figure (about 1 s)
 ```
 
-## Two-point calibration from measured pairs (December 2026)
+### Two-point calibration from measured pairs (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Tool and simulation only, not tested on hardware: the measurement board was not built or measured, so no real calibration pairs exist yet, and every number in this section comes from synthetic data. [`analysis/calibration.py`](analysis/calibration.py) turns calibration pairs into the two constants the firmware needs for each channel, X = k · code + b, where code is the 12-bit ADC code and X is in V or A. A pair is a reference value read on a meter at the channel input and the mean ADC code read at the same time. For each board and channel the script draws the line through the lowest and the highest pair that are not clipped (code more than 2 steps away from 0 and from full scale) and uses the other pairs as a check of what is left after calibration.
 
@@ -421,7 +450,7 @@ What the synthetic example shows:
 
 A test in [`tests/test_analysis.py`](tests/test_analysis.py) checks the two-point line, the handling of clipped pairs, the synthetic example and the Monte Carlo results, and runs the script on the template and on a small file of pairs.
 
-## 240 W synchronous buck at 100 kHz with bus ripple (December 2026)
+### 240 W synchronous buck at 100 kHz with bus ripple (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the 240 W bench prototype was sized but not built. [`analysis/buck_240w.py`](analysis/buck_240w.py) simulates the switched synchronous buck of the sizing in the section on the next stage: 1 Ω load at 15.5 V (240 W), L = 28.5 µH, C = 2 x 680 µF, 100 kHz, DC bus from 26 to 36 V with 32 V nominal. The switches, the inductor and the capacitors are ideal (no on resistance, dead time, winding resistance or ESR). In a synchronous buck the low side switch conducts whenever the high side is off, so the inductor current may reverse and the converter stays in continuous conduction at any load. The state is propagated exactly over each switch interval with matrix exponentials, so the duty cycle is not quantized by an integration step.
 
@@ -443,7 +472,7 @@ What the simulation shows:
 - **Same margins as the three operating points.** The rule places the crossovers relative to L, C and fsw, so at the 32 V design point the sampled current loop has 48.6°, as at the 12, 60 and 120 W points. The current loop gain is proportional to the bus voltage, so at 36 V the margin falls to 46.7° and at 26 V it rises to 50.8°; the gains designed for 32 V can stay as they are over the whole bus range.
 - **Ripple and duty cycle match the sizing.** The inductor ripple is 20.2% at 36 V, the 20% of the sizing at the highest bus voltage, and less at lower voltages. The duty cycle moves around 15.5 V / Vbus, 0.43 to 0.60 from 36 to 26 V, and the 120 Hz swing adds about ±0.06 with 5 V of bus ripple, far from the 0.95 limit. The switching ripple of the output is 2.6 mV peak to peak with these ideal capacitors.
 - **Load step.** At 100 kHz the loops are five times faster than at 20 kHz, so a 25% load step moves the output by only about 2% and it is back within 1% in about 1.6 ms, at every bus voltage.
-- The losses, the dead time, the capacitor ESR and the transformer and rectifier are not part of this model; the bus is an ideal source with a sine ripple. The currents and stresses of the parts are a later step.
+- The losses, the dead time, the capacitor ESR and the transformer and rectifier are not part of this model; the bus is an ideal source with a sine ripple. The currents and stresses of the parts are a later step (see the next section).
 
 ![120 Hz output ripple with and without the loop, switching waveforms, load step and rejection of the bus ripple of the 240 W buck](images/buck-240w.png)
 
@@ -453,7 +482,7 @@ The results of every case are written to [`analysis/results/buck_240w.csv`](anal
 python analysis/buck_240w.py   # nine bus cases with the closed loop and the fixed duty cycle, CSV and figure (about 6 s)
 ```
 
-## Current stresses of the 240 W buck (December 2026)
+### Current stresses of the 240 W buck (December 2026)
 
 Added in December 2026, after the research period, as a follow-up. Simulation only, not tested on hardware: the 240 W bench prototype was sized but not built, and nothing here was measured. [`analysis/buck_240w_stress.py`](analysis/buck_240w_stress.py) takes the converter of the previous section (1 Ω load at 15.5 V, L = 28.5 µH, 2 x 680 µF, 100 kHz, ideal switches, inductor and capacitors) and gives the currents that the parts of the sizing have to carry: RMS, average and peak currents of the high side and low side MOSFETs and of the inductor, the RMS current of the output capacitors, and the switching frequency part of the bus capacitor current (the pulsed input current of the buck minus its average, which the bus capacitors supply).
 
@@ -492,6 +521,12 @@ The currents of every case are written to [`analysis/results/buck_240w_stress.cs
 ```
 python analysis/buck_240w_stress.py   # closed form, exact steady state and six closed loop runs, CSV and figure (about 5 s)
 ```
+
+## Timeline
+
+- 2025 to July 2026: research period: load model, converter design for the three operating points, cascaded PI design and measurement board design.
+- May 2026: sizing and preliminary bill of materials of the 240 W bench prototype (not built).
+- December 2026, after the research period: follow-up study in simulation and software only (automated tests, capacitor ESR, digital PI, C implementation, soft start and current limit, gains per operating point, battery sag, loss estimate, voltage channel simulation, tolerances and calibration, 240 W buck and its current stresses).
 
 ## Repository structure
 
